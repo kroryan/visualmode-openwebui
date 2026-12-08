@@ -3,7 +3,7 @@ title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
 description: Chat toggle. When on, the model answers with readable visuals in the user's own language. If the Visual Tools tool is installed it is switched on automatically, so the model only passes data and the charts, diagrams, tables and cards always render cleanly; otherwise it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
-version: 1.4.0
+version: 1.4.1
 license: MIT
 """
 
@@ -102,13 +102,17 @@ class Filter:
         messages = body.get("messages") or []
         tool_id = self.valves.tool_id.strip()
         use_tools = False
-        if tool_id and isinstance(__metadata__, dict):
-            selected = list(__metadata__.get("tool_ids") or [])
+        if tool_id:
+            meta = __metadata__ if isinstance(__metadata__, dict) else {}
+            selected = list(body.get("tool_ids") or meta.get("tool_ids") or [])
             if tool_id in selected:
                 use_tools = True
             elif self.valves.auto_enable_tools and await _tool_available(tool_id):
-                # Open WebUI resolves the chat's tools from metadata["tool_ids"] after the inlet filters run.
-                __metadata__["tool_ids"] = selected + [tool_id]
+                # After the inlet filters, Open WebUI rebuilds metadata["tool_ids"] from body["tool_ids"]
+                # and resolves the chat's tools from it, so the id has to go into the body.
+                selected.append(tool_id)
+                body["tool_ids"] = selected
+                meta["tool_ids"] = selected
                 use_tools = True
 
         text = TOOLS_INSTRUCTIONS if use_tools else INSTRUCTIONS
