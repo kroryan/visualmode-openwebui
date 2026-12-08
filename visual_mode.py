@@ -3,7 +3,7 @@ title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
 description: Chat toggle. When on, the model answers with readable visuals -- Plotly charts, Mermaid diagrams, SVG/HTML plans and mockups, or Python analysis -- in the user's own language. When off, it adds nothing.
-version: 1.2.0
+version: 1.3.0
 license: MIT
 """
 
@@ -14,6 +14,8 @@ INSTRUCTIONS = """\
 LANGUAGE: always write your answer -- and every text inside the visuals (titles, labels, axis names, notes, legends) -- in the same language the user writes in. These instructions are in English; that never changes the language of your answer.
 
 In this answer you MUST include at least one visual that genuinely helps understanding. It must be READABLE in a narrow panel (~450 px): few elements, high contrast, short labels, nothing crammed.
+
+TOOLS FIRST: if the tools chart, diagram, table, stats or canvas (Visual Tools) are available to you, CALL THEM instead of writing the blocks below -- pass only the data as JSON and they render a clean interactive visual. After the call, do not repeat the data; just explain it. Only when those tools are not available, write the blocks below.
 
 1) DATA (prices, time series, cycles, comparisons, percentages, rankings) -> a Plotly chart in ONE self-contained ```html block, following this skeleton:
 ```html
@@ -46,7 +48,7 @@ Answer structure: one introductory sentence, the visual, then the explanation in
 """
 
 REMINDER = (
-    "\n\n(Visual mode is on: include the right visual following the system rules, "
+    "\n\n(Visual mode is on: include the right visual following the system rules (call the visual tools if you have them), "
     "and reply in the language of the user's text above -- not in English unless the user wrote in English.)"
 )
 

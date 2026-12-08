@@ -1,43 +1,78 @@
-# Visual Mode for Open WebUI
+<p align="center"><img src="docs/icon.png" width="96" alt="Visual Mode icon"></p>
 
-A toggleable [Open WebUI](https://github.com/open-webui/open-webui) filter that makes the model answer with **readable visuals** when you want them -- and stays completely out of the way when you don't.
+# Visual Mode + Visual Tools for Open WebUI
 
-Turn it on from the chat's **+** menu and the model adds the right visual to its answer:
+Make any model in [Open WebUI](https://github.com/open-webui/open-webui) answer with **clean, interactive visuals** -- charts, diagrams, tables, KPI cards, floor plans and mockups -- right inside the chat, in the user's own language.
 
-| Content | Visual |
-|---|---|
-| Prices, time series, cycles, comparisons, percentages, rankings | Interactive **Plotly** chart (real date axis, coloured up/down phase bands, labelled highs/lows), opened as an Artifact |
-| Processes, flows, architectures, hierarchies, timelines, plans | **Mermaid** diagram rendered inline |
-| Floor plans, spatial schemes, UI mockups, simulations, demos | Self-contained **HTML/SVG/Canvas** artifact |
-| Attached CSV/Excel, heavy calculations | **Python** (pandas + matplotlib) for the code interpreter |
+The project has two parts. Use either one, or both together (recommended):
 
-![Example: gold price cycles 1971-2026](docs/example-chart.png)
+| File | Open WebUI type | What it does |
+|---|---|---|
+| [`visual_tools.py`](visual_tools.py) | **Tool** (`class Tools`) | Five tools the model calls with plain JSON data: `chart`, `diagram`, `table`, `stats`, `canvas`. The tool renders a themed, responsive embed in the chat, so the result always looks right -- the model never writes plotting code. |
+| [`visual_mode.py`](visual_mode.py) | **Function -> Filter** (`class Filter`) | A per-chat toggle (**+** menu -> *Visual Mode*). When on, it tells the model to always add the right visual, to use Visual Tools when they are enabled, and otherwise to write tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing. |
 
-## Why a filter and not a system prompt
+![Showcase: errors, table, KPI cards, canvas, bar chart, donut, stacked bars, light-mode chart](docs/showcase.png)
 
-* **Opt-in per chat.** It is a toggle filter (`self.toggle = True`): nothing is added to your prompts while it is off.
-* **Readable by design.** Instead of a vague "use charts" hint, the model gets a tested Plotly skeleton tuned for Open WebUI's narrow artifact panel (~450 px), plus strict Mermaid syntax rules -- the two things that usually make LLM charts unreadable or broken.
-* **Your language, always.** The instructions are in English, but the model is told to answer -- including every title, label and note inside the visuals -- in the language the user writes in.
+## Visual Tools
 
-## Install
+| Tool | Use it for | Highlights |
+|---|---|---|
+| `chart` | Any numeric data: time series, cycles, comparisons, rankings, shares | Plotly; `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `donut`. Real date axis (ISO dates, years, quarters like `2025-Q4`), automatic log scale when values span over 30x, shaded up/down **bands** for phases/cycles, labelled **markers** for highs and lows, unified hover, collapsible sortable data table, up to 8 series in a colour-blind-safe palette |
+| `diagram` | Processes, flows, architectures, timelines, gantt plans, mind maps, sequences, ER and state diagrams | Mermaid 11, themed; automatically quotes labels with brackets/accents when the first parse fails, shows the error and source instead of a blank box |
+| `table` | Specs, option comparisons, schedules | Sortable columns (click a header), numeric alignment, sticky header |
+| `stats` | A few headline figures | KPI cards with up/down arrows; `"good": false` flips colours for metrics where up is bad |
+| `canvas` | Floor plans, layouts, UI mockups, geometry, simulations, small demos | Free SVG or HTML+JS in the same theme, auto-sized |
 
-1. In Open WebUI go to **Admin Panel -> Functions -> + (New Function)**.
-2. Paste the contents of [`visual_mode.py`](visual_mode.py) and save.
-3. Enable it, and use the **...** menu -> **Global** so it is available for every model (or attach it to specific models in *Workspace -> Models*).
-4. In a chat, open the **+** menu next to the input and switch on **Visual Mode**.
+The model only passes data, for example:
 
-Artifacts must be enabled (they are by default) for HTML charts to open in the side panel. Charts load Plotly from the jsDelivr CDN, so the browser needs internet access.
+```json
+chart(title="Gold 1971-2026 (USD/oz)", kind="line", y_label="USD/oz",
+      series=[["1971-08-15",35],["1980-01-21",850],["1999-07-20",253],["2011-09-06",1895]],
+      bands=[["1971-08-15","1980-01-21","+2330%"],["1980-01-21","1999-07-20","-70%"]],
+      markers=[["1980-01-21",850,"Peak 1980"],["1999-07-20",253,"Low 1999"]])
+```
 
-## Valves
+Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": value}` maps, `{x:[], y:[]}` objects), and a bad payload returns a short error that tells the model how to retry. After rendering, the tool tells the model the visual is already on screen, so it explains it instead of repeating the data.
+
+<p align="center"><img src="docs/example-chart.png" width="45%" alt="Gold chart with phase bands"> <img src="docs/example-diagram.png" width="45%" alt="Mermaid flowchart"></p>
+
+### Valves
 
 | Valve | Default | Purpose |
 |---|---|---|
-| `priority` | `0` | Order relative to other filters |
-| `extra_instructions` | `""` | Extra rules appended to the visual-mode instructions (e.g. a house colour palette) |
+| `theme` | `auto` | `auto` (follows the device), `dark` or `light` |
+| `chart_height` | `420` | Chart height in px (width is always responsive) |
+| `show_data_table` | `true` | Collapsible, sortable data table under every chart |
+| `max_points` | `5000` | Points per series before even thinning |
+| `plotly_url` / `mermaid_url` | jsDelivr | Self-host the libraries if your browser has no internet access |
+
+## Visual Mode (filter)
+
+* **Opt-in per chat.** A toggle filter (`self.toggle = True`): nothing is added to your prompts while it is off.
+* **Tools first.** With Visual Tools enabled in the chat, the model is told to call them; without them it falls back to a tested Plotly skeleton tuned for the narrow artifact panel, strict Mermaid rules, SVG/HTML plans and Python for attached files.
+* **Your language, always.** The instructions are in English, but the model is told to answer -- including every title, label and note inside the visuals -- in the language the user writes in.
+
+Valves: `priority` (filter order) and `extra_instructions` (extra rules, e.g. a house palette).
+
+## Install
+
+**Visual Tools**
+1. *Workspace -> Tools -> + (New Tool)*, paste [`visual_tools.py`](visual_tools.py), save.
+2. Enable it per chat (**+** menu -> *Tools*), or attach it to models in *Workspace -> Models -> Tools* so it is always available.
+3. For best results set the model's *Function Calling* to **Native** (*Model -> Advanced Params*) if the model supports tool calling.
+
+**Visual Mode**
+1. *Admin Panel -> Functions -> + (New Function)*, paste [`visual_mode.py`](visual_mode.py), save.
+2. Enable it and mark it **Global** (**...** menu), or attach it to specific models.
+3. In a chat, switch on **Visual Mode** from the **+** menu.
+
+> Publishing on openwebui.com: upload `visual_tools.py` under **Tools** and `visual_mode.py` under **Functions**. The Tools section only accepts files with a `class Tools`, which is why the filter is rejected there.
+
+Embeds load Plotly and Mermaid from the jsDelivr CDN, so the browser needs internet access (or point the valves at a self-hosted copy).
 
 ## Model notes
 
-Works best with capable models (e.g. Qwen 3.5/4 30B+, GPT-class, GLM, MiniMax via OpenRouter). Very small local models (~2B) usually cannot write valid Plotly/Mermaid code.
+Tool calling works best with models trained for it (Qwen 3.5/4, Llama 3.1+, GPT-class, GLM, MiniMax, Mistral...). Very small local models (~2B) often fail to call tools or write valid chart code.
 
 Tested with Open WebUI 0.13.5.
 
