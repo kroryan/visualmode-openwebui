@@ -2,8 +2,8 @@
 title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
-description: Chat toggle. When on, the model answers with readable visuals -- Plotly charts, Mermaid diagrams, SVG/HTML plans and mockups, or Python analysis -- in the user's own language. When off, it adds nothing.
-version: 1.3.0
+description: Chat toggle. When on, the model answers with readable visuals in the user's own language. If the Visual Tools tool is installed it is switched on automatically, so the model only passes data and the charts, diagrams, tables and cards always render cleanly; otherwise it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
+version: 1.4.0
 license: MIT
 """
 
@@ -39,7 +39,7 @@ Plotly.newPlot("c1",[
 },{responsive:true,displayModeBar:false});
 </script></body></html>
 ```
-   Rules: the X axis is a date axis with real ISO dates (never text labels mixing years and months); regular sampling (yearly or monthly) plus the exact pivots; phases as coloured background bands with their % on top; at most 2 series per chart; for another view (e.g. % per phase) add another <div class="chart"> with horizontal bars (orientation:"h") below, in the same document. For categories without dates use type:"bar". Data lives inside the script (no fetch); if it is approximate, say so in the note.
+   Rules: ON A LOG AXIS every annotation y MUST be Math.log10(value) (a raw value like 1895 breaks the whole chart); at most 8 phases (merge minor swings); the X axis is a date axis with real ISO dates (never text labels mixing years and months); regular sampling (yearly or monthly) plus the exact pivots; phases as coloured background bands with their % on top; at most 2 series per chart; for another view (e.g. % per phase) add another <div class="chart"> with horizontal bars (orientation:"h") below, in the same document. For categories without dates use type:"bar". Data lives inside the script (no fetch); if it is approximate, say so in the note.
 2) PROCESSES, flows, architectures, hierarchies, timelines, plans -> a valid ```mermaid block (flowchart TD, sequenceDiagram, timeline, gantt, mindmap, erDiagram, stateDiagram-v2). At most ~15 nodes; short labels, in double quotes when they contain spaces, accents or symbols: A["Text (like this)"]; no HTML or emojis inside labels.
 3) FLOOR PLANS, spatial schemes, UI mockups, simulations or demos -> one self-contained ```html block with SVG (viewBox, width 100%) or Canvas, same dark style, with readable dimensions/legend.
 4) ATTACHED FILES (CSV, Excel) or heavy calculations -> Python (pandas, matplotlib with plt.style.use("dark_background"), figsize=(9,5)) for the code interpreter, ending with plt.show().
@@ -59,9 +59,38 @@ ICON = (
 )
 
 
+TOOLS_INSTRUCTIONS = """\
+[VISUAL MODE ENABLED BY THE USER]
+LANGUAGE: always write your answer -- and every text you pass to the tools (titles, labels, notes, series names) -- in the same language the user writes in. These instructions are in English; that never changes the language of your answer.
+
+You have the Visual Tools: chart, diagram, table, stats, canvas. In this answer you MUST call at least one of them to show the key information visually. They render clean, interactive visuals from plain JSON data.
+- Numbers (prices, time series, cycles, comparisons, rankings, shares) -> chart. Use ISO dates; for cycles pass bands (at most ~8, e.g. ["1971-08-15","1980-01-21","+2330%"]) and markers for the main highs/lows. A second view (e.g. % per phase) -> a second chart call with kind "hbar".
+- Processes, flows, plans, timelines, hierarchies -> diagram (Mermaid source).
+- Items with several attributes -> table. A few headline figures -> stats. Floor plans, mockups, simulations -> canvas.
+NEVER write ```html, Plotly, Chart.js or Mermaid code blocks yourself: call the tools instead. Call the tools first, then write the answer: one intro sentence, then the explanation referring to the visuals. Do not repeat the plotted data as a list or table.
+"""
+
+TOOLS_REMINDER = (
+    "\n\n(Visual mode is on: call the visual tools (chart, diagram, table, stats, canvas) for the visuals -- never write html/plotly code -- "
+    "and reply in the language of the user's text above, not in English unless the user wrote in English.)"
+)
+
+
+async def _tool_available(tool_id: str) -> bool:
+    try:
+        from open_webui.models.tools import Tools as ToolsTable
+
+        tool = await ToolsTable.get_tool_by_id(tool_id)
+        return bool(tool) and getattr(tool, "is_active", True) is not False
+    except Exception:
+        return False
+
+
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(default=0, description="Order relative to other filters")
+        auto_enable_tools: bool = Field(default=True, description="Switch on the Visual Tools tool automatically while Visual Mode is on")
+        tool_id: str = Field(default="visual_tools", description="ID of the Visual Tools tool in Workspace -> Tools")
         extra_instructions: str = Field(default="", description="Extra rules appended to the visual-mode instructions")
 
     def __init__(self):
@@ -69,9 +98,21 @@ class Filter:
         self.toggle = True  # shows a switch in the chat; the filter only runs while the user has it on
         self.icon = ICON
 
-    async def inlet(self, body: dict, __user__: dict = None) -> dict:
+    async def inlet(self, body: dict, __user__: dict = None, __metadata__: dict = None) -> dict:
         messages = body.get("messages") or []
-        text = INSTRUCTIONS
+        tool_id = self.valves.tool_id.strip()
+        use_tools = False
+        if tool_id and isinstance(__metadata__, dict):
+            selected = list(__metadata__.get("tool_ids") or [])
+            if tool_id in selected:
+                use_tools = True
+            elif self.valves.auto_enable_tools and await _tool_available(tool_id):
+                # Open WebUI resolves the chat's tools from metadata["tool_ids"] after the inlet filters run.
+                __metadata__["tool_ids"] = selected + [tool_id]
+                use_tools = True
+
+        text = TOOLS_INSTRUCTIONS if use_tools else INSTRUCTIONS
+        reminder = TOOLS_REMINDER if use_tools else REMINDER
         if self.valves.extra_instructions.strip():
             text += "\n" + self.valves.extra_instructions.strip() + "\n"
         if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
@@ -82,9 +123,9 @@ class Filter:
         for message in reversed(messages):
             if message.get("role") == "user":
                 if isinstance(message.get("content"), str):
-                    message["content"] += REMINDER
+                    message["content"] += reminder
                 elif isinstance(message.get("content"), list):
-                    message["content"].append({"type": "text", "text": REMINDER})
+                    message["content"].append({"type": "text", "text": reminder})
                 break
         body["messages"] = messages
         return body

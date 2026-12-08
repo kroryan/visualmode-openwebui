@@ -9,7 +9,7 @@ The project has two parts. Use either one, or both together (recommended):
 | File | Open WebUI type | What it does |
 |---|---|---|
 | [`visual_tools.py`](visual_tools.py) | **Tool** (`class Tools`) | Five tools the model calls with plain JSON data: `chart`, `diagram`, `table`, `stats`, `canvas`. The tool renders a themed, responsive embed in the chat, so the result always looks right -- the model never writes plotting code. |
-| [`visual_mode.py`](visual_mode.py) | **Function -> Filter** (`class Filter`) | A per-chat toggle (**+** menu -> *Visual Mode*). When on, it tells the model to always add the right visual, to use Visual Tools when they are enabled, and otherwise to write tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing. |
+| [`visual_mode.py`](visual_mode.py) | **Function -> Filter** (`class Filter`) | A per-chat toggle (**+** menu -> *Visual Mode*). When on, it **switches Visual Tools on automatically** and tells the model to always add the right visual through them; without Visual Tools installed it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing. |
 
 ![Showcase: errors, table, KPI cards, canvas, bar chart, donut, stacked bars, light-mode chart](docs/showcase.png)
 
@@ -49,10 +49,10 @@ Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": valu
 ## Visual Mode (filter)
 
 * **Opt-in per chat.** A toggle filter (`self.toggle = True`): nothing is added to your prompts while it is off.
-* **Tools first.** With Visual Tools enabled in the chat, the model is told to call them; without them it falls back to a tested Plotly skeleton tuned for the narrow artifact panel, strict Mermaid rules, SVG/HTML plans and Python for attached files.
+* **One switch.** Turning Visual Mode on also enables Visual Tools for that message (valve `auto_enable_tools`, tool id in `tool_id`), so you never have to select the tool by hand. The model is told to call the tools and never to hand-write chart code; only if Visual Tools is not installed does it fall back to a tested Plotly skeleton tuned for the narrow artifact panel, strict Mermaid rules, SVG/HTML plans and Python for attached files.
 * **Your language, always.** The instructions are in English, but the model is told to answer -- including every title, label and note inside the visuals -- in the language the user writes in.
 
-Valves: `priority` (filter order) and `extra_instructions` (extra rules, e.g. a house palette).
+Valves: `priority` (filter order), `auto_enable_tools` (default on), `tool_id` (default `visual_tools`) and `extra_instructions` (extra rules, e.g. a house palette).
 
 ## Install
 
@@ -64,7 +64,7 @@ Valves: `priority` (filter order) and `extra_instructions` (extra rules, e.g. a 
 **Visual Mode**
 1. *Admin Panel -> Functions -> + (New Function)*, paste [`visual_mode.py`](visual_mode.py), save.
 2. Enable it and mark it **Global** (**...** menu), or attach it to specific models.
-3. In a chat, switch on **Visual Mode** from the **+** menu.
+3. In a chat, switch on **Visual Mode** from the **+** menu. That is all: Visual Tools comes on with it (install it with the id `visual_tools`).
 
 > Publishing on openwebui.com: upload `visual_tools.py` under **Tools** and `visual_mode.py` under **Functions**. The Tools section only accepts files with a `class Tools`, which is why the filter is rejected there.
 
