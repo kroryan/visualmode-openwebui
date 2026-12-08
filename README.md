@@ -2,13 +2,13 @@
 
 # Visual Mode + Visual Tools for Open WebUI
 
-Make any model in [Open WebUI](https://github.com/open-webui/open-webui) answer with **clean, interactive visuals** -- charts, diagrams, tables, KPI cards, floor plans and mockups -- right inside the chat, in the user's own language.
+Make any model in [Open WebUI](https://github.com/open-webui/open-webui) answer with **clean, interactive visuals** -- charts, heatmaps, Sankey flows, candlesticks, timelines and Gantt charts, dashboards, diagrams, comparison tables, KPI cards and gauges, floor plans and mockups -- right inside the chat, in the user's own language.
 
 The project has two parts. Use either one, or both together (recommended):
 
 | File | Open WebUI type | What it does |
 |---|---|---|
-| [`visual_tools.py`](visual_tools.py) | **Tool** (`class Tools`) | Five tools the model calls with plain JSON data: `chart`, `diagram`, `table`, `stats`, `canvas`. The tool renders a themed, responsive embed in the chat, so the result always looks right -- the model never writes plotting code. |
+| [`visual_tools.py`](visual_tools.py) | **Tool** (`class Tools`) | Ten tools the model calls with plain JSON data: `chart`, `heatmap`, `flow`, `candlestick`, `timeline`, `dashboard`, `diagram`, `table`, `stats`, `canvas`. The tool renders a themed, responsive embed in the chat, so the result always looks right -- the model never writes plotting code. |
 | [`visual_mode.py`](visual_mode.py) | **Function -> Filter** (`class Filter`) | A per-chat toggle (**+** menu -> *Visual Mode*). When on, it **switches Visual Tools on automatically** and tells the model to always add the right visual through them; without Visual Tools installed it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing. |
 
 ![Showcase: errors, table, KPI cards, canvas, bar chart, donut, stacked bars, light-mode chart](docs/showcase.png)
@@ -17,15 +17,22 @@ The project has two parts. Use either one, or both together (recommended):
 
 | Tool | Use it for | Highlights |
 |---|---|---|
-| `chart` | Any numeric data: time series, cycles, comparisons, rankings, shares | Plotly; `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `donut`. Real date axis (ISO dates, years, quarters like `2025-Q4`), automatic log scale when values span over 30x, shaded up/down **bands** for phases/cycles, labelled **markers** for highs and lows, unified hover, collapsible sortable data table, up to 8 series in a colour-blind-safe palette |
+| `chart` | Any numeric data: time series, cycles, comparisons, rankings, shares, budgets, conversion steps, scores, hierarchies | Plotly; `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `donut`, `funnel`, `waterfall` (green/red steps, totals), `radar` (items over several criteria), `treemap` and `sunburst` (`[label, parent, value]` or nested objects). Real date axis (ISO dates, years, quarters like `2025-Q4`), automatic log scale when values span over 30x, shaded up/down **bands** for phases/cycles, labelled **markers** for highs and lows, unified hover, collapsible sortable data table, up to 8 series in a colour-blind-safe palette |
+| `heatmap` | Values across two dimensions: returns by month and year, activity by weekday and hour, correlation matrices | Matrix, `[x, y, value]` triplets or nested objects; diverging red/blue scale when values cross zero, values printed in the cells when they fit |
+| `flow` | Budgets, energy, traffic, migrations: quantities moving between stages | Sankey from `[source, target, value]`; links coloured by their source |
+| `candlestick` | Stock, crypto, commodity or FX prices | OHLC candles with optional volume pane, plus the same bands and collision-free markers as `chart` |
+| `timeline` | History, biographies, milestones, roadmaps, project plans | Single-date events -> vertical timeline with groups and up/down tones; events with `start`/`end` -> Gantt chart, with single-date events drawn as milestones |
+| `dashboard` | Overviews and reports | One embed with a responsive grid of panels: `stats`, `chart` (any kind), `heatmap`, `flow`, `candlestick`, `timeline`, `table`, `text`; half or full width; enlarge grows every chart |
 | `diagram` | Processes, flows, architectures, timelines, gantt plans, mind maps, sequences, ER and state diagrams | Mermaid 11, themed; automatically quotes labels with brackets/accents when the first parse fails, shows the error and source instead of a blank box |
-| `table` | Specs, option comparisons, schedules | Sortable columns (click a header), numeric alignment, sticky header |
-| `stats` | A few headline figures | KPI cards with up/down arrows; `"good": false` flips colours for metrics where up is bad |
+| `table` | Specs, option comparisons, feature matrices, schedules | Sortable columns, numeric alignment, sticky header; `true`/`false` render as a green check / red cross and `best` (`{"Price": "min", "Battery": "max"}`) highlights the winning cell per column |
+| `stats` | A few headline figures | KPI cards with up/down arrows (`"good": false` flips colours where up is bad); add `max` for a **gauge**, or `"style": "bar"` for a progress bar |
 | `canvas` | Floor plans, layouts, UI mockups, geometry, simulations, small demos | Free SVG or HTML+JS in the same theme, auto-sized |
 
 Labels never overlap: after Plotly lays out the axes, every phase label and marker label is measured in pixels, phase labels are stacked in rows and each marker label is moved to the free spot that hits no other label, point or line.
 
-Every visual has a small toolbar: **enlarge** (grows it inside the chat), **full screen** (centred, enlarged automatically), and **download** -- charts as PNG, SVG or CSV, diagrams as PNG, SVG or Mermaid source, tables as CSV or HTML, KPI cards as HTML, canvases as PNG, SVG or HTML.
+Every visual has a small toolbar: **enlarge** (grows it inside the chat), **full screen** (centred, enlarged automatically), and **download** -- charts as PNG, SVG or CSV, diagrams as PNG, SVG or Mermaid source, tables as CSV or HTML, KPI cards, timelines and dashboards as HTML, canvases as PNG, SVG or HTML.
+
+**API clients.** Rich embeds need the Open WebUI web app. When a tool is called without a browser session (the OpenAI-compatible API, bots, scripts), it returns Markdown instead -- tables, bullet lists, a ```` ```mermaid ```` block -- so the answer still carries the information (valve `text_fallback`).
 
 The model only passes data, for example:
 
@@ -39,6 +46,8 @@ chart(title="Gold 1971-2026 (USD/oz)", kind="line", y_label="USD/oz",
 Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": value}` maps, `{x:[], y:[]}` objects), and a bad payload returns a short error that tells the model how to retry. Markers on a single line are merged into it, so the line always passes through the highs and lows it labels. Truncated JSON (a missing closing bracket) and over-nested series are repaired automatically. After rendering, the tool tells the model the visual is already on screen, so it explains it instead of repeating the data.
 
 <p align="center"><img src="docs/example-chart.png" width="45%" alt="Gold chart with phase bands"> <img src="docs/example-diagram.png" width="45%" alt="Mermaid flowchart"></p>
+<p align="center"><img src="docs/gallery.png" width="92%" alt="Waterfall, funnel, radar, treemap, sunburst, heatmap, Sankey flow, candlestick and Gantt chart"></p>
+<p align="center"><img src="docs/example-dashboard.png" width="70%" alt="Dashboard with KPI cards, gauge, charts and comparison table"></p>
 
 ### Valves
 
@@ -48,6 +57,7 @@ Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": valu
 | `chart_height` | `420` | Chart height in px (width is always responsive) |
 | `show_data_table` | `true` | Collapsible, sortable data table under every chart |
 | `max_points` | `5000` | Points per series before even thinning |
+| `text_fallback` | `true` | Return Markdown instead of an HTML embed to clients without a browser session |
 | `plotly_url` / `mermaid_url` | jsDelivr | Self-host the libraries if your browser has no internet access |
 
 ## Visual Mode (filter)

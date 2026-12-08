@@ -3,7 +3,7 @@ title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
 description: Chat toggle. When on, the model answers with readable visuals in the user's own language. If the Visual Tools tool is installed it is switched on automatically, so the model only passes data and the charts, diagrams, tables and cards always render cleanly; otherwise it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
-version: 1.4.2
+version: 1.5.0
 license: MIT
 """
 
@@ -63,16 +63,21 @@ TOOLS_INSTRUCTIONS = """\
 [VISUAL MODE ENABLED BY THE USER]
 LANGUAGE: always write your answer -- and every text you pass to the tools (titles, labels, notes, series names) -- in the same language the user writes in. These instructions are in English; that never changes the language of your answer.
 
-You have the Visual Tools: chart, diagram, table, stats, canvas. In this answer you MUST call at least one of them to show the key information visually. They render clean, interactive visuals from plain JSON data.
-- Numbers (prices, time series, cycles, comparisons, rankings, shares) -> chart. Use ISO dates; for cycles pass bands (at most ~8, e.g. ["1971-08-15","1980-01-21","+2330%"]) and markers for the main highs/lows. A second view (e.g. % per phase) -> a second chart call with kind "hbar".
-- Processes, flows, plans, timelines, hierarchies -> diagram (Mermaid source).
-- Items with several attributes -> table. A few headline figures -> stats. Floor plans, mockups, simulations -> canvas.
+You have the Visual Tools: chart, heatmap, flow, candlestick, timeline, dashboard, diagram, table, stats, canvas. In this answer you MUST call at least one of them to show the key information visually. They render clean, interactive visuals from plain JSON data. Pick the most fitting one:
+- Numbers over time, comparisons, rankings, shares -> chart (kind line/area/bar/hbar/stacked/scatter/donut). Use ISO dates; for cycles pass bands (at most ~8, e.g. ["1971-08-15","1980-01-21","+2330%"]) and markers for the main highs/lows. A second view (e.g. % per phase) -> a second chart call with kind "hbar".
+- How a total builds up (P&L, budget changes) -> chart kind "waterfall". Conversion steps -> "funnel". Items scored on several criteria -> "radar". Part-of-whole hierarchy -> "treemap" or "sunburst".
+- Values across two dimensions (month x year, weekday x hour, correlations) -> heatmap. Quantities moving between stages (budget, energy, traffic) -> flow (Sankey).
+- Daily/weekly prices of a stock, crypto or commodity with open/high/low/close -> candlestick.
+- Dated events (history, biography) or a plan with start/end dates (roadmap, project) -> timeline (start/end becomes a Gantt chart).
+- An overview or report with several related views (KPIs + charts + table) -> ONE dashboard call instead of many separate tools.
+- Processes, decision trees, architectures, sequences, mind maps -> diagram (Mermaid source).
+- Items with several attributes -> table; for product/plan comparisons pass best (e.g. {"Price": "min", "Battery": "max"}) and true/false for features. A few headline figures -> stats (add "max" for a gauge/progress). Floor plans, mockups, simulations -> canvas.
 DATA ACCURACY: take every figure from your search results or sources when you have them -- never guess or round a record high/low; if sources disagree, use the most cited value and say so in the chart note. Markers must be the real highs/lows with their exact values; the series should use monthly or key-date values rather than only 1 January of each year.
 NEVER write ```html, Plotly, Chart.js or Mermaid code blocks yourself: call the tools instead. Call the tools first, then write the answer: one intro sentence, then the explanation referring to the visuals. Do not repeat the plotted data as a list or table.
 """
 
 TOOLS_REMINDER = (
-    "\n\n(Visual mode is on: call the visual tools (chart, diagram, table, stats, canvas) for the visuals -- never write html/plotly code -- "
+    "\n\n(Visual mode is on: call the visual tools (chart, heatmap, flow, candlestick, timeline, dashboard, diagram, table, stats, canvas) for the visuals -- never write html/plotly code -- "
     "and reply in the language of the user's text above, not in English unless the user wrote in English.)"
 )
 
