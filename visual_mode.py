@@ -3,7 +3,7 @@ title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
 description: Chat toggle. When on, the model answers with readable visuals in the user's own language. If the Visual Tools tool is installed it is switched on automatically, so the model only passes data and the charts, diagrams, tables and cards always render cleanly; otherwise it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
-version: 1.4.1
+version: 1.4.2
 license: MIT
 """
 
@@ -67,6 +67,7 @@ You have the Visual Tools: chart, diagram, table, stats, canvas. In this answer 
 - Numbers (prices, time series, cycles, comparisons, rankings, shares) -> chart. Use ISO dates; for cycles pass bands (at most ~8, e.g. ["1971-08-15","1980-01-21","+2330%"]) and markers for the main highs/lows. A second view (e.g. % per phase) -> a second chart call with kind "hbar".
 - Processes, flows, plans, timelines, hierarchies -> diagram (Mermaid source).
 - Items with several attributes -> table. A few headline figures -> stats. Floor plans, mockups, simulations -> canvas.
+DATA ACCURACY: take every figure from your search results or sources when you have them -- never guess or round a record high/low; if sources disagree, use the most cited value and say so in the chart note. Markers must be the real highs/lows with their exact values; the series should use monthly or key-date values rather than only 1 January of each year.
 NEVER write ```html, Plotly, Chart.js or Mermaid code blocks yourself: call the tools instead. Call the tools first, then write the answer: one intro sentence, then the explanation referring to the visuals. Do not repeat the plotted data as a list or table.
 """
 

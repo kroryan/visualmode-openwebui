@@ -32,7 +32,7 @@ chart(title="Gold 1971-2026 (USD/oz)", kind="line", y_label="USD/oz",
       markers=[["1980-01-21",850,"Peak 1980"],["1999-07-20",253,"Low 1999"]])
 ```
 
-Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": value}` maps, `{x:[], y:[]}` objects), and a bad payload returns a short error that tells the model how to retry. After rendering, the tool tells the model the visual is already on screen, so it explains it instead of repeating the data.
+Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": value}` maps, `{x:[], y:[]}` objects), and a bad payload returns a short error that tells the model how to retry. Markers on a single line are merged into it, so the line always passes through the highs and lows it labels. Truncated JSON (a missing closing bracket) and over-nested series are repaired automatically. After rendering, the tool tells the model the visual is already on screen, so it explains it instead of repeating the data.
 
 <p align="center"><img src="docs/example-chart.png" width="45%" alt="Gold chart with phase bands"> <img src="docs/example-diagram.png" width="45%" alt="Mermaid flowchart"></p>
 
@@ -40,7 +40,7 @@ Inputs are parsed leniently (JSON, Python literals, code fences, `{"label": valu
 
 | Valve | Default | Purpose |
 |---|---|---|
-| `theme` | `auto` | `auto` (follows the device), `dark` or `light` |
+| `theme` | `auto` | `auto` follows the theme Open WebUI is showing (and matches its background colour exactly); `dark` or `light` force one. Each user can override it in the tool's user valves |
 | `chart_height` | `420` | Chart height in px (width is always responsive) |
 | `show_data_table` | `true` | Collapsible, sortable data table under every chart |
 | `max_points` | `5000` | Points per series before even thinning |

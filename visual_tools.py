@@ -5,12 +5,13 @@ author_url: https://github.com/kroryan/visualmode-openwebui
 funding_url: https://github.com/kroryan/visualmode-openwebui
 icon_url: https://raw.githubusercontent.com/kroryan/visualmode-openwebui/main/docs/icon.png
 description: Interactive visuals rendered right inside the chat -- Plotly charts (line, area, bar, stacked, scatter, donut, with phase bands and annotated pivots), Mermaid diagrams, sortable tables, KPI cards and free SVG/HTML canvases. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
-version: 1.0.0
+version: 1.1.0
 license: MIT
 required_open_webui_version: 0.13.0
 """
 
 import ast
+import asyncio
 import html
 import json
 import re
@@ -44,12 +45,33 @@ def _load(value: Any, what: str) -> Any:
     text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
     if not text:
         return None
-    for parse in (json.loads, ast.literal_eval):
-        try:
-            return parse(text)
-        except Exception:
-            pass
+    for candidate in (text, _close_brackets(text)):
+        for parse in (json.loads, ast.literal_eval):
+            try:
+                return parse(candidate)
+            except Exception:
+                pass
     raise ValueError(f"'{what}' is not valid JSON: {text[:120]}")
+
+
+def _close_brackets(text: str) -> str:
+    """Append the closing brackets/quote a model forgot at the end of a long JSON value."""
+    stack, in_str, esc = [], False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            stack.append("]" if ch == "[" else "}")
+        elif ch in "]}" and stack:
+            stack.pop()
+    return text + ('"' if in_str else "") + "".join(reversed(stack))
 
 
 def _num(v: Any) -> Optional[float]:
@@ -106,6 +128,10 @@ def _series(data: Any) -> list[dict]:
             data = [{"name": "", "points": list(data.items())}]
     if not isinstance(data, list) or not data:
         raise ValueError("'series' is empty")
+    while len(data) == 1 and isinstance(data[0], list) and data[0] and isinstance(data[0][0], (list, dict)):
+        data = data[0]  # [[...]] -> [...]
+    if all(isinstance(d, list) and d and all(isinstance(e, dict) for e in d) for d in data):
+        data = [e for d in data for e in d]  # [[{series}], [{series}]] -> [{series}, {series}]
     if not isinstance(data[0], dict) or not ({"x", "points", "data", "values", "y"} & set(data[0])):
         data = [{"name": "", "points": data}]  # a bare list of points / {label, value} objects
     out = []
@@ -212,8 +238,11 @@ window.VT_TABLE=function(el,cols,rows){
 """
 
 
-def _page(title: str, body: str, theme: str, head: str = "", note: str = "") -> str:
+def _page(title: str, body: str, theme: Any, head: str = "", note: str = "") -> str:
+    theme, bg = theme if isinstance(theme, tuple) else (theme, "")
     theme = theme if theme in ("dark", "light", "auto") else "auto"
+    if bg:  # match Open WebUI's own chat background exactly
+        head = f"<style>:root,:root.light{{--bg:{bg}}}</style>" + head
     title_html = f"<h2>{_esc(title)}</h2>" if title else ""
     note_html = f'<p class="note">{_esc(note)}</p>' if note else ""
     return (
@@ -236,15 +265,42 @@ AFTER = (
 
 class Tools:
     class Valves(BaseModel):
-        theme: str = Field(default="auto", description="Visual theme: auto (follows the device), dark or light")
+        theme: str = Field(default="auto", description="auto = follow the theme Open WebUI is showing (falls back to the device setting); dark or light to force one")
         chart_height: int = Field(default=420, description="Chart height in pixels (width is always responsive)")
         show_data_table: bool = Field(default=True, description="Add a collapsible, sortable data table under every chart")
         max_points: int = Field(default=5000, description="Maximum points per series (extra points are evenly thinned)")
         plotly_url: str = Field(default="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js", description="Plotly bundle URL")
         mermaid_url: str = Field(default="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs", description="Mermaid ESM bundle URL")
 
+    class UserValves(BaseModel):
+        theme: str = Field(default="default", description="default (follow Open WebUI), dark, light or auto (device)")
+
     def __init__(self):
         self.valves = self.Valves()
+
+    async def _theme(self, event_call, user: Optional[dict] = None) -> tuple[str, str]:
+        """Use the theme Open WebUI is showing right now (read from the page), else the valve."""
+        choice = (self.valves.theme or "auto").lower()
+        uv = (user or {}).get("valves")
+        if uv is not None and getattr(uv, "theme", "default") in ("dark", "light", "auto"):
+            choice = uv.theme
+        if choice in ("dark", "light") or not event_call:
+            return choice, ""
+        code = (
+            "const d=document.documentElement.classList.contains('dark');"
+            "const pick=(el)=>{const c=el&&getComputedStyle(el).backgroundColor;return c&&!/rgba\\(0, 0, 0, 0\\)|transparent/.test(c)?c:''};"
+            "const m=document.querySelector('#messages-container')||document.querySelector('main');"
+            "return JSON.stringify({dark:d,bg:pick(m)||pick(document.body)||pick(document.documentElement)});"
+        )
+        try:
+            res = await asyncio.wait_for(event_call({"type": "execute", "data": {"code": code}}), timeout=3)
+            info = json.loads(res) if isinstance(res, str) else (res or {})
+            bg = str(info.get("bg") or "")
+            if not re.fullmatch(r"rgba?\([\d.,\s]+\)|#[0-9a-fA-F]{3,8}", bg):
+                bg = ""
+            return ("dark" if info.get("dark") else "light"), bg
+        except Exception:
+            return choice, ""
 
     async def _status(self, emitter: Emitter, text: str, done: bool = False) -> None:
         if emitter:
@@ -267,6 +323,8 @@ class Tools:
         markers: str = "",
         note: str = "",
         __event_emitter__: Emitter = None,
+        __event_call__: Optional[Callable] = None,
+        __user__: Optional[dict] = None,
     ):
         """
         Draw an interactive chart in the chat. Use it for ANY numeric data: prices or values over time, cycles, comparisons, rankings, shares, distributions. You only pass data; styling is automatic.
@@ -277,7 +335,7 @@ class Tools:
         :param x_label: X axis title (optional; leave empty for dates).
         :param y_scale: auto (log when values span more than 30x), linear or log.
         :param bands: Optional JSON list of shaded periods drawn behind a time chart, e.g. cycles or phases: [["1971-08-15", "1980-01-21", "+2330%"], ["1980-01-21", "1999-07-20", "-70%"]]. Labels starting with + are green, with - red.
-        :param markers: Optional JSON list of labelled key points (peaks, lows, events), 3-8 items: [["1980-01-21", 850, "Peak 1980"], ["1999-07-20", 253, "Low 1999"]].
+        :param markers: Optional JSON list of labelled key points (exact peaks, lows, events, with their real values from your sources), 3-8 items; on a single line they are added to the line so it passes through them: [["1980-01-21", 850, "Peak 1980"], ["1999-07-20", 253, "Low 1999"]].
         :param note: Optional source or caveat shown under the chart, e.g. "Approximate yearly closes".
         :return: The chart, embedded in the chat.
         """
@@ -304,6 +362,13 @@ class Tools:
                 idx = sorted({int(i * step) for i in range(cap)} | {len(s["x"]) - 1})
                 s["x"], s["y"] = [s["x"][i] for i in idx], [s["y"][i] for i in idx]
 
+        if marker_list and len(data) == 1 and kind in ("line", "area"):
+            # The line must pass through the highs/lows it labels: add marker points missing from the series.
+            have = set(map(str, data[0]["x"]))
+            for m in marker_list:
+                if str(m["x"]) not in have:
+                    data[0]["x"].append(m["x"])
+                    data[0]["y"].append(m["y"])
         x_kind = _x_kind(data)
         if x_kind in ("date", "linear") and kind in ("line", "area", "scatter"):
             for s in data:
@@ -332,11 +397,11 @@ class Tools:
             f"{', log scale' if log else ''}{', ' + str(len(band_list)) + ' shaded periods' if band_list else ''}) was rendered."
             f"{f' {dropped} extra series were dropped (max {MAX_SERIES}).' if dropped else ''}" + AFTER
         )
-        return _embed(_page(title, body, self.valves.theme, head, note), ctx)
+        return _embed(_page(title, body, await self._theme(__event_call__, __user__), head, note), ctx)
 
     # ------------------------------------------------------------ diagram
 
-    async def diagram(self, mermaid: str, title: str = "", note: str = "", __event_emitter__: Emitter = None):
+    async def diagram(self, mermaid: str, title: str = "", note: str = "", __event_emitter__: Emitter = None, __event_call__: Optional[Callable] = None, __user__: Optional[dict] = None):
         """
         Draw a diagram in the chat with Mermaid: processes, flows, architectures, hierarchies, decision trees, timelines, project plans (gantt), mind maps, sequences, state machines, entity relations.
         :param mermaid: Mermaid source only (no ``` fences). Start with flowchart TD, sequenceDiagram, timeline, gantt, mindmap, erDiagram, stateDiagram-v2, classDiagram, pie or quadrantChart. Keep it to ~15 nodes; put labels with spaces, accents or symbols in double quotes: A["Text (like this)"]; no HTML or emojis inside labels.
@@ -355,11 +420,11 @@ class Tools:
         await self._status(__event_emitter__, "Diagram ready", True)
         first = src.splitlines()[0].strip()
         ctx = f"Diagram '{title or first}' ({first}) was rendered. If the user reports a syntax error, call diagram again with corrected Mermaid." + AFTER
-        return _embed(_page(title, body, self.valves.theme, "", note), ctx)
+        return _embed(_page(title, body, await self._theme(__event_call__, __user__), "", note), ctx)
 
     # ------------------------------------------------------------ table
 
-    async def table(self, title: str, columns: str, rows: str, note: str = "", __event_emitter__: Emitter = None):
+    async def table(self, title: str, columns: str, rows: str, note: str = "", __event_emitter__: Emitter = None, __event_call__: Optional[Callable] = None, __user__: Optional[dict] = None):
         """
         Show a clean, sortable table in the chat (click a header to sort). Use it for specs, comparisons of options, schedules or any data with several attributes per item.
         :param title: Short title in the user's language.
@@ -382,11 +447,11 @@ class Tools:
         body = f'<div id="t"></div><script>VT_TABLE(document.getElementById("t"),{_js(cols)},{_js(body_rows)})</script>'
         await self._status(__event_emitter__, "Table ready", True)
         ctx = f"Table '{title}' ({len(body_rows)} rows x {len(cols)} columns, sortable) was rendered." + AFTER
-        return _embed(_page(title, body, self.valves.theme, "", note), ctx)
+        return _embed(_page(title, body, await self._theme(__event_call__, __user__), "", note), ctx)
 
     # ------------------------------------------------------------ stats
 
-    async def stats(self, title: str, items: str, note: str = "", __event_emitter__: Emitter = None):
+    async def stats(self, title: str, items: str, note: str = "", __event_emitter__: Emitter = None, __event_call__: Optional[Callable] = None, __user__: Optional[dict] = None):
         """
         Show headline numbers as KPI cards (big value, label, optional change). Use it when the answer is a few key figures rather than a trend.
         :param title: Short title in the user's language.
@@ -428,11 +493,11 @@ class Tools:
         )
         await self._status(__event_emitter__, "Cards ready", True)
         ctx = f"{len(cards)} KPI cards '{title}' were rendered." + AFTER
-        return _embed(_page(title, f'<div class="kgrid">{"".join(cards)}</div>', self.valves.theme, css, note), ctx)
+        return _embed(_page(title, f'<div class="kgrid">{"".join(cards)}</div>', await self._theme(__event_call__, __user__), css, note), ctx)
 
     # ------------------------------------------------------------ canvas
 
-    async def canvas(self, title: str, content: str, note: str = "", __event_emitter__: Emitter = None):
+    async def canvas(self, title: str, content: str, note: str = "", __event_emitter__: Emitter = None, __event_call__: Optional[Callable] = None, __user__: Optional[dict] = None):
         """
         Render free-form SVG or HTML (with optional <script>) in the chat: floor plans, layouts, maps, UI mockups, geometry, physics or maths simulations, small interactive demos. Use chart/diagram/table instead when they fit.
         :param title: Short title in the user's language.
@@ -448,7 +513,7 @@ class Tools:
             page = re.sub(r"</head>", inject + "</head>", src, count=1, flags=re.I) if re.search(r"</head>", src, re.I) else inject + src
         else:
             css = "<style>.cv svg{width:100%;height:auto;display:block}.cv svg text{fill:var(--text)}</style>"
-            page = _page(title, f'<div class="cv">{src}</div>', self.valves.theme, css, note)
+            page = _page(title, f'<div class="cv">{src}</div>', await self._theme(__event_call__, __user__), css, note)
         await self._status(__event_emitter__, "Canvas ready", True)
         return _embed(page, f"Canvas '{title}' was rendered." + AFTER)
 
@@ -499,10 +564,13 @@ else{
   var mid=function(a,b){if(S.xKind!=='date')return (Number(a)+Number(b))/2;return new Date((Date.parse(a)+Date.parse(b))/2).toISOString().slice(0,10)};
   L.shapes=S.bands.map(function(b){return {type:'rect',xref:'x',yref:'paper',x0:b.start,x1:b.end,y0:0,y1:1,line:{width:0},layer:'below',
     fillcolor:b.tone==='up'?rgba(up,D?.13:.10):b.tone==='down'?rgba(down,D?.13:.10):rgba(mut,.10)}});
+  var side=function(m){var s0=S.series[0];if(S.series.length!==1||S.xKind!=='date')return -1;
+    var t=Date.parse(m.x),prev=null,next=null;s0.x.forEach(function(x,i){var d=Date.parse(x);if(d<t&&(prev===null||d>prev.t))prev={t:d,y:s0.y[i]};if(d>t&&(next===null||d<next.t))next={t:d,y:s0.y[i]}});
+    var lo=(prev&&prev.y>m.y)||(next&&next.y>m.y),hi=(prev&&prev.y<m.y)||(next&&next.y<m.y);return lo&&!hi?1:-1};
   L.annotations=S.bands.filter(function(b){return b.label}).map(function(b){return {x:mid(b.start,b.end),y:1,xref:'x',yref:'paper',yanchor:'bottom',showarrow:false,
     text:'<b>'+String(b.label).replace(/</g,'&lt;')+'</b>',font:{size:11,color:b.tone==='up'?up:b.tone==='down'?down:mut}}}).concat(
     S.markers.map(function(m,i){return {x:m.x,y:S.log?Math.log10(m.y):m.y,text:String(m.label).replace(/</g,'&lt;'),showarrow:true,arrowhead:0,arrowcolor:mut,ax:0,
-      ay:(i%2?28:-28),font:{size:11,color:txt},bgcolor:D?'rgba(23,23,23,.85)':'rgba(255,255,255,.85)',borderpad:2}}));
+      ay:side(m)*28,font:{size:11,color:txt},bgcolor:D?'rgba(23,23,23,.85)':'rgba(255,255,255,.85)',borderpad:2}}));
   if(S.markers.length){traces.push({type:'scatter',mode:'markers',x:S.markers.map(function(m){return m.x}),y:S.markers.map(function(m){return m.y}),
     text:S.markers.map(function(m){return m.label}),showlegend:false,hovertemplate:'%{text}: %{y:,}<extra></extra>',marker:{size:9,color:txt,line:{color:bg,width:2}}})}
 }
@@ -529,7 +597,7 @@ mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',fontFa
 function fix(s){return s.replace(/\[([^\]"\n]*[()À-ɏ:;,&\/#'][^\]"\n]*)\]/g,function(_,t){return '["'+t.replace(/"/g,"'")+'"]'})}
 function clean(){document.querySelectorAll('body > :not(.vt)').forEach(function(n){n.remove()})}
 async function draw(s){clean();var r=await mermaid.render('m'+Math.random().toString(36).slice(2),s);document.getElementById('d').innerHTML=r.svg;
-  var svg=document.querySelector('#d svg');if(svg){svg.style.maxWidth='100%';svg.style.height='auto'}}
+  var svg=document.querySelector('#d svg');if(svg){var w=parseFloat(svg.style.maxWidth)||0;svg.style.maxWidth=w?Math.min(w,document.body.clientWidth-28)+'px':'100%';svg.style.width='100%';svg.style.height='auto'}}
 try{await draw(SRC)}catch(e1){try{await draw(fix(SRC))}catch(e2){
   document.getElementById('e').innerHTML='<p class="err"></p><pre class="src"></pre>';
   document.querySelector('#e .err').textContent='Mermaid: '+(e1&&e1.message||e1);document.querySelector('#e .src').textContent=SRC}}
