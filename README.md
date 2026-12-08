@@ -23,6 +23,8 @@ The project has two parts. Use either one, or both together (recommended):
 | `stats` | A few headline figures | KPI cards with up/down arrows; `"good": false` flips colours for metrics where up is bad |
 | `canvas` | Floor plans, layouts, UI mockups, geometry, simulations, small demos | Free SVG or HTML+JS in the same theme, auto-sized |
 
+Every visual has a small toolbar: **enlarge** (grows it inside the chat), **full screen**, and **download** -- charts as PNG, SVG or CSV, diagrams as PNG, SVG or Mermaid source, tables as CSV or HTML, KPI cards as HTML, canvases as PNG, SVG or HTML.
+
 The model only passes data, for example:
 
 ```json

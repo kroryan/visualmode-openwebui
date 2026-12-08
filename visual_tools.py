@@ -4,8 +4,8 @@ author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
 funding_url: https://github.com/kroryan/visualmode-openwebui
 icon_url: https://raw.githubusercontent.com/kroryan/visualmode-openwebui/main/docs/icon.png
-description: Interactive visuals rendered right inside the chat -- Plotly charts (line, area, bar, stacked, scatter, donut, with phase bands and annotated pivots), Mermaid diagrams, sortable tables, KPI cards and free SVG/HTML canvases. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
-version: 1.1.0
+description: Interactive visuals rendered right inside the chat, each one enlargeable, full-screen and downloadable (PNG/SVG/CSV) -- Plotly charts (line, area, bar, stacked, scatter, donut, with phase bands and annotated pivots), Mermaid diagrams, sortable tables, KPI cards and free SVG/HTML canvases. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
+version: 1.2.0
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -213,6 +213,15 @@ th{position:sticky;top:0;background:var(--card);font-weight:600;cursor:pointer}t
 td.n,th.n{text-align:right}tr:hover td{background:var(--card)}
 .scroll{overflow:auto;max-height:440px;border:1px solid var(--line);border-radius:8px}
 .err{color:var(--down);font-size:13px;white-space:pre-wrap}
+.hd{display:flex;align-items:flex-start;gap:8px;margin:2px 0 8px}.hd h2{flex:1;margin:2px 0 0}
+.tb{display:flex;gap:4px;position:relative;flex:none;margin-left:auto}
+.tb>button{background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:7px;width:28px;height:28px;display:grid;place-items:center;cursor:pointer;padding:0}
+.tb>button:hover,.tb>button.on{color:var(--text);border-color:var(--muted)}.tb svg{width:15px;height:15px}
+.menu{position:absolute;right:0;top:32px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px;z-index:20;min-width:150px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.menu button{display:block;width:100%;text-align:left;background:transparent;border:0;border-radius:5px;padding:7px 10px;font:13px system-ui,sans-serif;color:var(--text);cursor:pointer}
+.menu button:hover{background:var(--line)}
+:fullscreen{background:var(--bg);overflow:auto}:fullscreen .vt{padding:16px 22px}
+.vt.big .scroll,:fullscreen .scroll{max-height:none}
 pre.src{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font-size:12px;color:var(--muted)}
 """
 
@@ -228,6 +237,33 @@ SHELL_JS = """
   if(window.ResizeObserver)new ResizeObserver(post).observe(document.documentElement);
   document.addEventListener('toggle',post,true);
 })();
+window.VT_NAME=function(ext){return ((document.title||'visual').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^\\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)||'visual')+'.'+ext};
+window.VT_SAVE=function(blob,ext){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=VT_NAME(ext);document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},2000)};
+window.VT_CSV=function(cols,rows){var q=function(v){v=v==null?'':String(v);return /[",;\\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  VT_SAVE(new Blob(['\\ufeff'+[cols].concat(rows).map(function(r){return r.map(q).join(',')}).join('\\n')],{type:'text/csv;charset=utf-8'}),'csv')};
+window.VT_SVGTEXT=function(svg){var c=svg.cloneNode(true),r=svg.getBoundingClientRect(),cs=getComputedStyle(document.documentElement);
+  c.setAttribute('xmlns','http://www.w3.org/2000/svg');if(!c.getAttribute('width'))c.setAttribute('width',Math.round(r.width));c.setAttribute('height',Math.round(r.height));c.style.maxWidth='none';
+  var t=new XMLSerializer().serializeToString(c);return t.replace(/var\\(--([a-z]+)\\)/g,function(_,n){return cs.getPropertyValue('--'+n).trim()||'currentColor'})};
+window.VT_SVG=function(svg){VT_SAVE(new Blob([VT_SVGTEXT(svg)],{type:'image/svg+xml'}),'svg')};
+window.VT_PNG=function(svg){var r=svg.getBoundingClientRect(),k=Math.max(2,1600/Math.max(1,r.width)),u=URL.createObjectURL(new Blob([VT_SVGTEXT(svg)],{type:'image/svg+xml'})),im=new Image();
+  im.onload=function(){var cv=document.createElement('canvas');cv.width=Math.round(r.width*k);cv.height=Math.round(r.height*k);var g=cv.getContext('2d');
+    g.fillStyle=getComputedStyle(document.body).backgroundColor||'#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);URL.revokeObjectURL(u);cv.toBlob(function(b){VT_SAVE(b,'png')})};im.src=u};
+window.VT_HTML=function(){var d=document.documentElement.cloneNode(true);d.querySelectorAll('.tb').forEach(function(n){n.remove()});VT_SAVE(new Blob(['<!DOCTYPE html>'+d.outerHTML],{type:'text/html'}),'html')};
+var VT_IC={big:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  small:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
+  fs:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>',
+  dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>'};
+window.VT_TOOLBAR=function(o){var tb=document.querySelector('.tb');if(!tb)return;var st={big:false,fs:false};
+  var btn=function(ic,title,fn){var b=document.createElement('button');b.type='button';b.innerHTML=ic;b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;tb.appendChild(b);return b};
+  var lay=function(){document.querySelector('.vt').classList.toggle('big',st.big);if(o.layout)o.layout(st);setTimeout(VT_POST,60)};
+  if(o.layout!==false){var bb=btn(VT_IC.big,'Enlarge',function(){st.big=!st.big;bb.innerHTML=st.big?VT_IC.small:VT_IC.big;bb.title=st.big?'Shrink':'Enlarge';bb.classList.toggle('on',st.big);lay()})}
+  if(document.fullscreenEnabled)btn(VT_IC.fs,'Full screen',function(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(function(){})});
+  document.addEventListener('fullscreenchange',function(){st.fs=!!document.fullscreenElement;lay()});
+  if(o.downloads&&o.downloads.length){var menu=null;btn(VT_IC.dl,'Download',function(e){e.stopPropagation();if(menu){menu.remove();menu=null;return}
+    menu=document.createElement('div');menu.className='menu';o.downloads.forEach(function(d){var b=document.createElement('button');b.type='button';b.textContent=d[0];
+      b.onclick=function(){menu.remove();menu=null;try{d[1]()}catch(err){console.error(err)}};menu.appendChild(b)});tb.appendChild(menu);VT_POST()});
+    document.addEventListener('click',function(){if(menu){menu.remove();menu=null}})}
+};
 window.VT_TABLE=function(el,cols,rows){
   var t=document.createElement('table'),h=t.createTHead().insertRow(),b=t.createTBody(),dir={};
   var num=cols.map(function(_,i){return rows.length>0&&rows.every(function(r){var v=r[i];return v===null||v===''||typeof v==='number'||!isNaN(parseFloat(String(v).replace(/[,%$\\u20ac\\u2212]/g,'')))})});
@@ -243,7 +279,7 @@ def _page(title: str, body: str, theme: Any, head: str = "", note: str = "") -> 
     theme = theme if theme in ("dark", "light", "auto") else "auto"
     if bg:  # match Open WebUI's own chat background exactly
         head = f"<style>:root,:root.light{{--bg:{bg}}}</style>" + head
-    title_html = f"<h2>{_esc(title)}</h2>" if title else ""
+    title_html = f'<div class="hd"><h2>{_esc(title)}</h2><div class="tb"></div></div>'
     note_html = f'<p class="note">{_esc(note)}</p>' if note else ""
     return (
         f'<!DOCTYPE html><html data-theme="{theme}"><head><meta charset="utf-8">'
@@ -444,7 +480,7 @@ class Tools:
         if not cols:
             return "Error: 'columns' is empty."
         body_rows = [list(r)[: len(cols)] + [None] * (len(cols) - len(r)) for r in raw_rows if isinstance(r, (list, tuple))]
-        body = f'<div id="t"></div><script>VT_TABLE(document.getElementById("t"),{_js(cols)},{_js(body_rows)})</script>'
+        body = f'<div id="t"></div><script>var TC={_js(cols)},TR={_js(body_rows)};VT_TABLE(document.getElementById("t"),TC,TR);VT_TOOLBAR({{downloads:[["CSV data",function(){{VT_CSV(TC,TR)}}],["HTML page",VT_HTML]]}})</script>'
         await self._status(__event_emitter__, "Table ready", True)
         ctx = f"Table '{title}' ({len(body_rows)} rows x {len(cols)} columns, sortable) was rendered." + AFTER
         return _embed(_page(title, body, await self._theme(__event_call__, __user__), "", note), ctx)
@@ -493,7 +529,7 @@ class Tools:
         )
         await self._status(__event_emitter__, "Cards ready", True)
         ctx = f"{len(cards)} KPI cards '{title}' were rendered." + AFTER
-        return _embed(_page(title, f'<div class="kgrid">{"".join(cards)}</div>', await self._theme(__event_call__, __user__), css, note), ctx)
+        return _embed(_page(title, f'<div class="kgrid">{"".join(cards)}</div><script>VT_TOOLBAR({{layout:false,downloads:[["HTML page",VT_HTML]]}})</script>', await self._theme(__event_call__, __user__), css, note), ctx)
 
     # ------------------------------------------------------------ canvas
 
@@ -513,7 +549,7 @@ class Tools:
             page = re.sub(r"</head>", inject + "</head>", src, count=1, flags=re.I) if re.search(r"</head>", src, re.I) else inject + src
         else:
             css = "<style>.cv svg{width:100%;height:auto;display:block}.cv svg text{fill:var(--text)}</style>"
-            page = _page(title, f'<div class="cv">{src}</div>', await self._theme(__event_call__, __user__), css, note)
+            page = _page(title, f'<div class="cv">{src}</div><script>{CANVAS_JS}</script>', await self._theme(__event_call__, __user__), css, note)
         await self._status(__event_emitter__, "Canvas ready", True)
         return _embed(page, f"Canvas '{title}' was rendered." + AFTER)
 
@@ -575,15 +611,20 @@ else{
     text:S.markers.map(function(m){return m.label}),showlegend:false,hovertemplate:'%{text}: %{y:,}<extra></extra>',marker:{size:9,color:txt,line:{color:bg,width:2}}})}
 }
 Plotly.newPlot('c',traces,L,{responsive:true,displayModeBar:false}).then(VT_POST);
+var cols,rows;
+if(S.series.length===1||K==='donut'){var s0=S.series[0];cols=[S.xLabel||'',s0.name||S.yLabel||'Value'];rows=s0.x.map(function(x,i){return [x,s0.y[i]]})}
+else{var keys=[],seen={};S.series.forEach(function(s){s.x.forEach(function(x){if(!seen[x]){seen[x]=1;keys.push(x)}})});
+  cols=[S.xLabel||''].concat(S.series.map(function(s){return s.name}));
+  rows=keys.map(function(k){return [k].concat(S.series.map(function(s){var i=s.x.indexOf(k);return i<0?null:s.y[i]}))})}
 if(S.table){
-  var cols,rows;
-  if(S.series.length===1||K==='donut'){var s0=S.series[0];cols=[S.xLabel||'',s0.name||S.yLabel||'Value'];rows=s0.x.map(function(x,i){return [x,s0.y[i]]})}
-  else{var keys=[],seen={};S.series.forEach(function(s){s.x.forEach(function(x){if(!seen[x]){seen[x]=1;keys.push(x)}})});
-    cols=[S.xLabel||''].concat(S.series.map(function(s){return s.name}));
-    rows=keys.map(function(k){return [k].concat(S.series.map(function(s){var i=s.x.indexOf(k);return i<0?null:s.y[i]}))})}
-  var det=document.createElement('details'),sum=document.createElement('summary');sum.textContent='☰ '+rows.length+' × '+cols.length;det.appendChild(sum);
+  var det=document.createElement('details'),sum=document.createElement('summary');sum.textContent='\u2630 '+rows.length+' \u00d7 '+cols.length;det.appendChild(sum);
   document.getElementById('t').appendChild(det);VT_TABLE(det,cols,rows);
 }
+var gd=document.getElementById('c');
+var img=function(fmt){var r=gd.getBoundingClientRect();Plotly.toImage(gd,{format:fmt,width:Math.round(r.width),height:Math.round(r.height),scale:fmt==='png'?2:1})
+  .then(function(u){return fetch(u)}).then(function(r){return r.blob()}).then(function(b){VT_SAVE(b,fmt)})};
+VT_TOOLBAR({layout:function(st){gd.style.height=(st.fs?Math.max(S.height,innerHeight-110):st.big?Math.round(S.height*1.75):S.height)+'px';Plotly.Plots.resize(gd)},
+  downloads:[['PNG image',function(){img('png')}],['SVG image',function(){img('svg')}],['CSV data',function(){VT_CSV(cols,rows)}]]});
 })();
 """
 
@@ -593,7 +634,7 @@ mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',fontFa
   themeVariables:{darkMode:D,background:C('--bg'),primaryColor:D?'#1e3a5f':'#dbeafe',primaryTextColor:C('--text'),primaryBorderColor:C('--accent'),
   secondaryColor:D?'#3b2a1a':'#ffedd5',tertiaryColor:D?'#1f2a24':'#dcfce7',lineColor:C('--muted'),textColor:C('--text'),mainBkg:D?'#1e3a5f':'#dbeafe',
   nodeBorder:C('--accent'),clusterBkg:C('--card'),clusterBorder:C('--line'),edgeLabelBackground:C('--bg'),fontSize:'15px'},
-  flowchart:{htmlLabels:true,curve:'basis',padding:12},gantt:{barHeight:22,fontSize:12}});
+  htmlLabels:false,flowchart:{htmlLabels:false,curve:'basis',padding:12},gantt:{barHeight:22,fontSize:12}});
 function fix(s){return s.replace(/\[([^\]"\n]*[()À-ɏ:;,&\/#'][^\]"\n]*)\]/g,function(_,t){return '["'+t.replace(/"/g,"'")+'"]'})}
 function clean(){document.querySelectorAll('body > :not(.vt)').forEach(function(n){n.remove()})}
 async function draw(s){clean();var r=await mermaid.render('m'+Math.random().toString(36).slice(2),s);document.getElementById('d').innerHTML=r.svg;
@@ -601,5 +642,18 @@ async function draw(s){clean();var r=await mermaid.render('m'+Math.random().toSt
 try{await draw(SRC)}catch(e1){try{await draw(fix(SRC))}catch(e2){
   document.getElementById('e').innerHTML='<p class="err"></p><pre class="src"></pre>';
   document.querySelector('#e .err').textContent='Mermaid: '+(e1&&e1.message||e1);document.querySelector('#e .src').textContent=SRC}}
-clean();VT_POST();
+clean();
+var SV=function(){return document.querySelector('#d svg')},W0=null;
+VT_TOOLBAR({layout:function(st){var svg=SV();if(!svg)return;if(W0===null)W0=svg.style.maxWidth;
+    if(st.fs){svg.style.maxWidth='none';svg.style.width='100%';svg.style.height=(innerHeight-100)+'px'}
+    else if(st.big){svg.style.maxWidth='none';svg.style.width='100%';svg.style.height='auto'}
+    else{svg.style.maxWidth=W0;svg.style.width='100%';svg.style.height='auto'}},
+  downloads:[['PNG image',function(){SV()&&VT_PNG(SV())}],['SVG image',function(){SV()&&VT_SVG(SV())}],['Mermaid source',function(){VT_SAVE(new Blob([SRC],{type:'text/plain'}),'mmd')}]]});
+VT_POST();
+"""
+
+CANVAS_JS = r"""
+(function(){var svg=function(){return document.querySelector('.cv svg')},d=[];
+if(svg())d.push(['PNG image',function(){VT_PNG(svg())}],['SVG image',function(){VT_SVG(svg())}]);d.push(['HTML page',VT_HTML]);
+VT_TOOLBAR({layout:function(st){var s=svg();if(s)s.style.height=st.fs?(innerHeight-100)+'px':'auto'},downloads:d})})();
 """
