@@ -5,7 +5,7 @@ author_url: https://github.com/kroryan/visualmode-openwebui
 funding_url: https://github.com/kroryan/visualmode-openwebui
 icon_url: https://raw.githubusercontent.com/kroryan/visualmode-openwebui/main/docs/icon.png
 description: Interactive visuals rendered right inside the chat, each one enlargeable, full-screen and downloadable (PNG/SVG/CSV) -- Plotly charts (line, area, bar, stacked, scatter, donut, with phase bands and annotated pivots), Mermaid diagrams, sortable tables, KPI cards and free SVG/HTML canvases. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
-version: 1.2.0
+version: 1.3.0
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -220,8 +220,8 @@ td.n,th.n{text-align:right}tr:hover td{background:var(--card)}
 .menu{position:absolute;right:0;top:32px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px;z-index:20;min-width:150px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .menu button{display:block;width:100%;text-align:left;background:transparent;border:0;border-radius:5px;padding:7px 10px;font:13px system-ui,sans-serif;color:var(--text);cursor:pointer}
 .menu button:hover{background:var(--line)}
-:fullscreen{background:var(--bg);overflow:auto}:fullscreen .vt{padding:16px 22px}
-.vt.big .scroll,:fullscreen .scroll{max-height:none}
+:fullscreen{background:var(--bg);overflow:auto}:fullscreen body{min-height:100vh;display:flex;flex-direction:column;justify-content:center}:fullscreen .vt{box-sizing:border-box;width:100%;max-width:1600px;margin:0 auto;padding:16px 28px}:fullscreen #d svg,:fullscreen .cv svg{display:block;margin:0 auto}:fullscreen .kgrid{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}:fullscreen .vt h2{font-size:20px}:fullscreen table{font-size:15px}:fullscreen th,:fullscreen td{padding:9px 14px}:fullscreen .note{font-size:13px}
+.vt.big .scroll{max-height:none}:fullscreen .scroll{max-height:calc(100vh - 160px)}
 pre.src{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font-size:12px;color:var(--muted)}
 """
 
@@ -256,9 +256,11 @@ var VT_IC={big:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 window.VT_TOOLBAR=function(o){var tb=document.querySelector('.tb');if(!tb)return;var st={big:false,fs:false};
   var btn=function(ic,title,fn){var b=document.createElement('button');b.type='button';b.innerHTML=ic;b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;tb.appendChild(b);return b};
   var lay=function(){document.querySelector('.vt').classList.toggle('big',st.big);if(o.layout)o.layout(st);setTimeout(VT_POST,60)};
-  if(o.layout!==false){var bb=btn(VT_IC.big,'Enlarge',function(){st.big=!st.big;bb.innerHTML=st.big?VT_IC.small:VT_IC.big;bb.title=st.big?'Shrink':'Enlarge';bb.classList.toggle('on',st.big);lay()})}
+  var bb=null,setBig=function(v){st.big=v;if(bb){bb.innerHTML=v?VT_IC.small:VT_IC.big;bb.title=v?'Shrink':'Enlarge';bb.classList.toggle('on',v)}};
+  if(o.layout!==false){bb=btn(VT_IC.big,'Enlarge',function(){setBig(!st.big);lay()})}
   if(document.fullscreenEnabled)btn(VT_IC.fs,'Full screen',function(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(function(){})});
-  document.addEventListener('fullscreenchange',function(){st.fs=!!document.fullscreenElement;lay()});
+  document.addEventListener('fullscreenchange',function(){var on=!!document.fullscreenElement;
+    if(on&&!st.fs){st.prev=st.big;setBig(true)}else if(!on&&st.fs){setBig(!!st.prev)}st.fs=on;lay()});
   if(o.downloads&&o.downloads.length){var menu=null;btn(VT_IC.dl,'Download',function(e){e.stopPropagation();if(menu){menu.remove();menu=null;return}
     menu=document.createElement('div');menu.className='menu';o.downloads.forEach(function(d){var b=document.createElement('button');b.type='button';b.textContent=d[0];
       b.onclick=function(){menu.remove();menu=null;try{d[1]()}catch(err){console.error(err)}};menu.appendChild(b)});tb.appendChild(menu);VT_POST()});
@@ -525,7 +527,8 @@ class Tools:
             "<style>.kgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}"
             ".kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}"
             ".kl{color:var(--muted);font-size:12px}.kv{font-size:24px;font-weight:650;margin:2px 0;font-variant-numeric:tabular-nums}"
-            ".kc{font-size:13px;font-weight:600}.kh{color:var(--muted);font-size:12px;margin-top:2px}</style>"
+            ".kc{font-size:13px;font-weight:600}.kh{color:var(--muted);font-size:12px;margin-top:2px}"
+            ":fullscreen .kpi{padding:18px 22px}:fullscreen .kl{font-size:14px}:fullscreen .kv{font-size:36px}:fullscreen .kc{font-size:16px}:fullscreen .kh{font-size:14px}</style>"
         )
         await self._status(__event_emitter__, "Cards ready", True)
         ctx = f"{len(cards)} KPI cards '{title}' were rendered." + AFTER
@@ -579,38 +582,90 @@ if(K==='donut'){
       if(K==='area'){t.fill=multi?'tonexty':'tozeroy';t.fillcolor=c+(multi?'40':'33');if(multi)t.stackgroup='a'}}
     else if(K==='scatter'){t.type='scatter';t.mode='markers';t.marker={size:9,color:c,opacity:.85,line:{color:bg,width:1.5}}}
     else{t.type='bar';t.orientation=horiz?'h':'v';t.marker={color:c,line:{color:bg,width:1},cornerradius:4};
-      if(!multi&&s.x.length<=24){t.text=s.y.map(fmt);t.textposition='outside';t.cliponaxis=false;t.textfont={color:txt,size:11}}}
+      var mixed=!multi&&s.y.some(function(v){return v<0})&&s.y.some(function(v){return v>0});
+      if(mixed)t.marker.color=s.y.map(function(v){return v<0?C('--down'):C('--up')});
+      if(!multi&&s.x.length<=30){var pct=/%/.test((S.yLabel||'')+' '+(S.xLabel||''));t.text=s.y.map(function(v){return v==null?'':(v>0&&mixed?'+':'')+fmt(v)+(pct?'%':'')});
+        t.textposition='outside';t.cliponaxis=false;t.textfont={color:txt,size:11};
+        var lo=Math.min(0,Math.min.apply(null,s.y.filter(function(v){return v!=null}))),hi=Math.max(0,Math.max.apply(null,s.y.filter(function(v){return v!=null}))),pd=(hi-lo)*0.16||1;
+        S.valRange=[lo<0?lo-pd:0,hi>0?hi+pd:0]}}
     traces.push(t);
   });
 }
 var ax=function(extra){return Object.assign({gridcolor:grid,zerolinecolor:grid,linecolor:grid,tickfont:{color:mut,size:11},title:{font:{color:mut,size:12}},automargin:true},extra||{})};
 var L={paper_bgcolor:bg,plot_bgcolor:bg,font:{color:txt,family:'system-ui,-apple-system,Segoe UI,Roboto,sans-serif',size:12},
-  margin:{l:8,r:12,t:multi&&K!=='donut'?36:(S.bands.length?24:10),b:8},showlegend:multi||K==='donut',
+  margin:{l:8,r:12,t:multi&&K!=='donut'&&!S.bands.length?36:(S.bands.length?24:10),b:8},showlegend:multi||K==='donut',
   legend:{orientation:'h',x:0,y:1.02,yanchor:'bottom',traceorder:'normal',font:{color:txt,size:12},bgcolor:'rgba(0,0,0,0)'},
   hoverlabel:{bgcolor:D?'#262626':'#ffffff',bordercolor:grid,font:{color:txt}},hovermode:(K==='line'||K==='area')&&multi?'x unified':'closest',
   bargap:.28,bargroupgap:.08,barmode:K==='stacked'?'stack':'group'};
 if(multi&&S.bands.length&&K!=='donut'){L.legend.y=-0.12;L.legend.yanchor='top';L.margin.t=24}
 if(K==='donut'){L.legend={orientation:'h',y:-0.08,font:{color:txt}};L.margin={l:10,r:10,t:30,b:10}}
-else if(horiz){L.xaxis=ax({title:{text:S.yLabel}});L.yaxis=ax({autorange:'reversed',type:'category',gridcolor:'rgba(0,0,0,0)'})}
+else if(horiz){L.xaxis=ax({title:{text:S.yLabel||S.xLabel},range:S.valRange,zerolinecolor:mut});L.yaxis=ax({autorange:'reversed',type:'category',gridcolor:'rgba(0,0,0,0)'})}
 else{
   L.xaxis=ax({type:S.xKind==='date'?'date':S.xKind==='linear'?'linear':'category',title:{text:S.xLabel},showgrid:false});
-  L.yaxis=ax({title:{text:S.yLabel},type:S.log?'log':'linear',tickformat:S.log?',.0f':undefined,dtick:S.log?'D2':undefined,rangemode:S.log?undefined:(K==='bar'||K==='stacked'||K==='area'?'tozero':'normal')});
+  L.yaxis=ax({title:{text:S.yLabel},type:S.log?'log':'linear',tickformat:S.log?',.0f':undefined,dtick:S.log?'D2':undefined,rangemode:S.log?undefined:(K==='bar'||K==='stacked'||K==='area'?'tozero':'normal'),range:K==='bar'?S.valRange:undefined,zerolinecolor:K==='bar'?mut:grid});
   var up=C('--up'),down=C('--down');
   var rgba=function(h,a){h=h.replace('#','');return 'rgba('+parseInt(h.substr(0,2),16)+','+parseInt(h.substr(2,2),16)+','+parseInt(h.substr(4,2),16)+','+a+')'};
   var mid=function(a,b){if(S.xKind!=='date')return (Number(a)+Number(b))/2;return new Date((Date.parse(a)+Date.parse(b))/2).toISOString().slice(0,10)};
   L.shapes=S.bands.map(function(b){return {type:'rect',xref:'x',yref:'paper',x0:b.start,x1:b.end,y0:0,y1:1,line:{width:0},layer:'below',
     fillcolor:b.tone==='up'?rgba(up,D?.13:.10):b.tone==='down'?rgba(down,D?.13:.10):rgba(mut,.10)}});
-  var side=function(m){var s0=S.series[0];if(S.series.length!==1||S.xKind!=='date')return -1;
-    var t=Date.parse(m.x),prev=null,next=null;s0.x.forEach(function(x,i){var d=Date.parse(x);if(d<t&&(prev===null||d>prev.t))prev={t:d,y:s0.y[i]};if(d>t&&(next===null||d<next.t))next={t:d,y:s0.y[i]}});
-    var lo=(prev&&prev.y>m.y)||(next&&next.y>m.y),hi=(prev&&prev.y<m.y)||(next&&next.y<m.y);return lo&&!hi?1:-1};
-  L.annotations=S.bands.filter(function(b){return b.label}).map(function(b){return {x:mid(b.start,b.end),y:1,xref:'x',yref:'paper',yanchor:'bottom',showarrow:false,
-    text:'<b>'+String(b.label).replace(/</g,'&lt;')+'</b>',font:{size:11,color:b.tone==='up'?up:b.tone==='down'?down:mut}}}).concat(
-    S.markers.map(function(m,i){return {x:m.x,y:S.log?Math.log10(m.y):m.y,text:String(m.label).replace(/</g,'&lt;'),showarrow:true,arrowhead:0,arrowcolor:mut,ax:0,
-      ay:side(m)*28,font:{size:11,color:txt},bgcolor:D?'rgba(23,23,23,.85)':'rgba(255,255,255,.85)',borderpad:2}}));
+  if(S.markers.length&&!multi){var vs=S.series[0].y.concat(S.markers.map(function(m){return m.y})).filter(function(v){return v!=null&&(!S.log||v>0)});
+    var f=S.log?function(v){return Math.log10(v)}:function(v){return v},lo=Math.min.apply(null,vs.map(f)),hi=Math.max.apply(null,vs.map(f)),sp=(hi-lo)||1;
+    L.yaxis.range=[lo-sp*0.06,hi+sp*0.24];if(!S.log&&lo>=0&&K==='area')L.yaxis.range[0]=0;L.yaxis.autorange=false}
   if(S.markers.length){traces.push({type:'scatter',mode:'markers',x:S.markers.map(function(m){return m.x}),y:S.markers.map(function(m){return m.y}),
     text:S.markers.map(function(m){return m.label}),showlegend:false,hovertemplate:'%{text}: %{y:,}<extra></extra>',marker:{size:9,color:txt,line:{color:bg,width:2}}})}
 }
-Plotly.newPlot('c',traces,L,{responsive:true,displayModeBar:false}).then(VT_POST);
+var gd=document.getElementById('c');
+/* Collision-free labels: measure every label in pixels after Plotly has laid out the axes, then
+   (1) stack phase labels in rows above the plot so none overlap, and
+   (2) give every marker label the free spot (above/below, nudged sideways) that hits nothing. */
+var mctx=document.createElement('canvas').getContext('2d');
+var tw=function(t,b){mctx.font=(b?'700 ':'400 ')+'11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';return mctx.measureText(String(t)).width};
+var esc=function(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;')};
+var busy=false,again=false;
+function arrange(){
+  if(K==='donut'||horiz||K==='stacked'||(!S.bands.length&&!S.markers.length))return Promise.resolve();
+  if(busy){again=true;return Promise.resolve()}busy=true;
+  var up=C('--up'),down=C('--down'),fl=gd._fullLayout,xa=fl.xaxis,X0=xa._offset,X1=xa._offset+xa._length;
+  var px=function(x){return xa.l2p(xa.d2l(x))+X0};
+  var rows=[],band=[];
+  S.bands.forEach(function(b){if(!b.label)return;var a=Math.max(px(b.start),X0),z=Math.min(px(b.end),X1);if(!(z>a))return;
+    var w=tw(b.label,true)+10,c=Math.min(Math.max((a+z)/2,X0+w/2),X1-w/2),l=c-w/2,r=c+w/2,row=0;
+    while(rows[row]&&rows[row].some(function(iv){return l<iv[1]&&r>iv[0]}))row++;
+    (rows[row]=rows[row]||[]).push([l,r]);
+    band.push({xref:'paper',yref:'paper',x:(c-X0)/(X1-X0),y:1,xanchor:'center',yanchor:'bottom',yshift:2+row*15,showarrow:false,
+      text:'<b>'+esc(b.label)+'</b>',font:{size:11,color:b.tone==='up'?up:b.tone==='down'?down:mut}})});
+  var mt=multi&&!S.bands.length?36:Math.max(10,rows.length*15+8);
+  return Plotly.relayout(gd,{'margin.t':mt,annotations:band}).then(function(){
+    fl=gd._fullLayout;xa=fl.xaxis;var ya=fl.yaxis,Y0=ya._offset,Y1=ya._offset+ya._length;X0=xa._offset;X1=xa._offset+xa._length;
+    var py=function(y){return ya.l2p(ya.d2l(y))+Y0};
+    var pts=[];S.series.forEach(function(s){var prev=null;s.x.forEach(function(x,i){if(s.y[i]==null)return;var q=[px(x),py(s.y[i])];
+      if(prev)for(var k=1;k<8;k++)pts.push([prev[0]+(q[0]-prev[0])*k/8,prev[1]+(q[1]-prev[1])*k/8]);pts.push(q);prev=q})});
+    var dots=S.markers.map(function(m){return [px(m.x),py(m.y)]});
+    var boxes=[],out=[];
+    var segs=[],cross=function(a,b,bx){var n=12;for(var k=1;k<n;k++){var x=a[0]+(b[0]-a[0])*k/n,y=a[1]+(b[1]-a[1])*k/n;if(x>bx[0]&&x<bx[2]&&y>bx[1]&&y<bx[3])return true}return false};
+    S.markers.forEach(function(m,i){var X=dots[i][0],Y=dots[i][1];if(!(X>=X0-1&&X<=X1+1))return;
+      var lab=String(m.label),lines=[lab];
+      if(tw(lab)+10>Math.max(120,(X1-X0)*0.3)){var cut=lab.lastIndexOf(' (');if(cut<4){var h=Math.floor(lab.length/2);cut=lab.lastIndexOf(' ',h);if(cut<4)cut=lab.indexOf(' ',h)}
+        if(cut>3)lines=[lab.slice(0,cut).trim(),lab.slice(cut).trim()]}
+      var w=Math.max.apply(null,lines.map(function(t){return tw(t)}))+10,H=lines.length*15+4,best=null;
+      [-22,22,-40,40,-60,60,-82,82].forEach(function(dy){[0,-0.5,0.5,-1,1,-1.6,1.6].forEach(function(f){
+        var cx=Math.min(Math.max(X+f*(w/2+8),X0+w/2+2),X1-w/2-2),t=dy<0?Y+dy-H:Y+dy,b=t+H,l=cx-w/2,r=cx+w/2,pen=Math.abs(dy)+Math.abs(cx-X)*0.6;
+        if(t<Y0+2||b>Y1-2)pen+=5000;
+        boxes.forEach(function(o){var ox=Math.min(r,o[2])-Math.max(l,o[0]),oy=Math.min(b,o[3])-Math.max(t,o[1]);if(ox>-4&&oy>-3)pen+=3000+ox*oy})
+        dots.forEach(function(d,j){if(d[0]>l-6&&d[0]<r+6&&d[1]>t-6&&d[1]<b+6)pen+=j===i?4000:1500});
+        pts.forEach(function(q){if(q[0]>l-2&&q[0]<r+2&&q[1]>t-2&&q[1]<b+2)pen+=60});
+        var tail=[cx,dy<0?b:t];boxes.forEach(function(o){if(cross([X,Y],tail,o))pen+=2500});
+        segs.forEach(function(sg){if(cross(sg[0],sg[1],[l,t,r,b]))pen+=2500});
+        if(!best||pen<best.pen)best={pen:pen,dy:dy,cx:cx,box:[l,t,r,b]}})});
+      boxes.push(best.box);segs.push([[X,Y],[best.cx,best.dy<0?best.box[3]:best.box[1]]]);
+      out.push({x:m.x,y:ya.type==='log'?Math.log10(m.y):m.y,xref:'x',yref:'y',text:lines.map(esc).join('<br>'),showarrow:true,arrowhead:0,arrowwidth:1,arrowcolor:mut,
+        ax:best.cx-X,ay:best.dy,xanchor:'center',yanchor:best.dy<0?'bottom':'top',font:{size:11,color:txt},
+        bgcolor:D?'rgba(23,23,23,.88)':'rgba(255,255,255,.9)',borderpad:2})});
+    return Plotly.relayout(gd,{annotations:band.concat(out)});
+  }).then(function(){busy=false;VT_POST();if(again){again=false;return arrange()}},function(){busy=false});
+}
+var rt=null;addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(arrange,180)});
+Plotly.newPlot(gd,traces,L,{responsive:true,displayModeBar:false}).then(arrange).then(VT_POST);
 var cols,rows;
 if(S.series.length===1||K==='donut'){var s0=S.series[0];cols=[S.xLabel||'',s0.name||S.yLabel||'Value'];rows=s0.x.map(function(x,i){return [x,s0.y[i]]})}
 else{var keys=[],seen={};S.series.forEach(function(s){s.x.forEach(function(x){if(!seen[x]){seen[x]=1;keys.push(x)}})});
@@ -620,10 +675,9 @@ if(S.table){
   var det=document.createElement('details'),sum=document.createElement('summary');sum.textContent='\u2630 '+rows.length+' \u00d7 '+cols.length;det.appendChild(sum);
   document.getElementById('t').appendChild(det);VT_TABLE(det,cols,rows);
 }
-var gd=document.getElementById('c');
 var img=function(fmt){var r=gd.getBoundingClientRect();Plotly.toImage(gd,{format:fmt,width:Math.round(r.width),height:Math.round(r.height),scale:fmt==='png'?2:1})
   .then(function(u){return fetch(u)}).then(function(r){return r.blob()}).then(function(b){VT_SAVE(b,fmt)})};
-VT_TOOLBAR({layout:function(st){gd.style.height=(st.fs?Math.max(S.height,innerHeight-110):st.big?Math.round(S.height*1.75):S.height)+'px';Plotly.Plots.resize(gd)},
+VT_TOOLBAR({layout:function(st){gd.style.height=(st.fs?Math.max(S.height,innerHeight-160):st.big?Math.round(S.height*1.75):S.height)+'px';Plotly.Plots.resize(gd).then(arrange)},
   downloads:[['PNG image',function(){img('png')}],['SVG image',function(){img('svg')}],['CSV data',function(){VT_CSV(cols,rows)}]]});
 })();
 """
@@ -645,7 +699,7 @@ try{await draw(SRC)}catch(e1){try{await draw(fix(SRC))}catch(e2){
 clean();
 var SV=function(){return document.querySelector('#d svg')},W0=null;
 VT_TOOLBAR({layout:function(st){var svg=SV();if(!svg)return;if(W0===null)W0=svg.style.maxWidth;
-    if(st.fs){svg.style.maxWidth='none';svg.style.width='100%';svg.style.height=(innerHeight-100)+'px'}
+    if(st.fs){svg.style.maxWidth='none';svg.style.width='100%';svg.style.height=(innerHeight-150)+'px'}
     else if(st.big){svg.style.maxWidth='none';svg.style.width='100%';svg.style.height='auto'}
     else{svg.style.maxWidth=W0;svg.style.width='100%';svg.style.height='auto'}},
   downloads:[['PNG image',function(){SV()&&VT_PNG(SV())}],['SVG image',function(){SV()&&VT_SVG(SV())}],['Mermaid source',function(){VT_SAVE(new Blob([SRC],{type:'text/plain'}),'mmd')}]]});
@@ -655,5 +709,5 @@ VT_POST();
 CANVAS_JS = r"""
 (function(){var svg=function(){return document.querySelector('.cv svg')},d=[];
 if(svg())d.push(['PNG image',function(){VT_PNG(svg())}],['SVG image',function(){VT_SVG(svg())}]);d.push(['HTML page',VT_HTML]);
-VT_TOOLBAR({layout:function(st){var s=svg();if(s)s.style.height=st.fs?(innerHeight-100)+'px':'auto'},downloads:d})})();
+VT_TOOLBAR({layout:function(st){var s=svg();if(s)s.style.height=st.fs?(innerHeight-150)+'px':'auto'},downloads:d})})();
 """

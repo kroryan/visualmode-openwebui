@@ -23,7 +23,9 @@ The project has two parts. Use either one, or both together (recommended):
 | `stats` | A few headline figures | KPI cards with up/down arrows; `"good": false` flips colours for metrics where up is bad |
 | `canvas` | Floor plans, layouts, UI mockups, geometry, simulations, small demos | Free SVG or HTML+JS in the same theme, auto-sized |
 
-Every visual has a small toolbar: **enlarge** (grows it inside the chat), **full screen**, and **download** -- charts as PNG, SVG or CSV, diagrams as PNG, SVG or Mermaid source, tables as CSV or HTML, KPI cards as HTML, canvases as PNG, SVG or HTML.
+Labels never overlap: after Plotly lays out the axes, every phase label and marker label is measured in pixels, phase labels are stacked in rows and each marker label is moved to the free spot that hits no other label, point or line.
+
+Every visual has a small toolbar: **enlarge** (grows it inside the chat), **full screen** (centred, enlarged automatically), and **download** -- charts as PNG, SVG or CSV, diagrams as PNG, SVG or Mermaid source, tables as CSV or HTML, KPI cards as HTML, canvases as PNG, SVG or HTML.
 
 The model only passes data, for example:
 
