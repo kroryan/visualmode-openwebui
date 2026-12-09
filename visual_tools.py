@@ -5,7 +5,7 @@ author_url: https://github.com/kroryan/visualmode-openwebui
 funding_url: https://github.com/kroryan/visualmode-openwebui
 icon_url: https://raw.githubusercontent.com/kroryan/visualmode-openwebui/main/docs/icon.png
 description: Interactive visuals rendered right inside the chat, each one enlargeable, full-screen and downloadable (PNG/SVG/CSV) -- Plotly charts (line, area, bar, stacked, scatter, donut, funnel, waterfall, radar, treemap, sunburst, with phase bands and collision-free annotated pivots), heatmaps, Sankey flows, candlesticks with volume, timelines and Gantt charts, multi-panel dashboards, Mermaid diagrams, sortable comparison tables, KPI cards with gauges and free SVG/HTML canvases, plus a Markdown fallback for API clients. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
-version: 2.0.1
+version: 2.1.0
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -28,6 +28,42 @@ PALETTE = {
 MAX_SERIES = 8
 
 NUM_TEXT_RE = re.compile(r"^-?\d+(\.\d+)?$")
+YEARISH_RE = re.compile(r"^(-?\d{1,5})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:[ T][\d:]+)?$")
+
+
+def _nice_date(v: Any) -> str:
+    """Readable date label: "0001-01-01" -> "1", "-0500" -> "-500", "1348-01-01" -> "1348", "2024-03-01" -> "2024-03"."""
+    t = str(v if v is not None else "").strip()
+    m = YEARISH_RE.match(t)
+    if not m or (m.group(0) != t):
+        return t
+    y = str(int(m.group(1)))
+    mo, d = m.group(2), m.group(3)
+    if (not mo or int(mo) == 1) and (not d or int(d) == 1):
+        return y
+    if not d or int(d) == 1:
+        return f"{y}-{int(mo):02d}"
+    return f"{y}-{int(mo):02d}-{int(d):02d}"
+
+
+def _year_num(v: Any) -> Optional[float]:
+    """1348, "1348", "-500", "200-01-01", "0000-01-01", "-0500-06-15" -> a (decimal) year; None if not a year/date."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if not isinstance(v, str):
+        return None
+    t = v.strip()
+    if NUM_TEXT_RE.match(t):
+        return float(t)
+    m = YEARISH_RE.match(t)
+    if not m:
+        return None
+    y = int(m.group(1))
+    mo = min(max(int(m.group(2) or 1), 1), 12)
+    d = min(max(int(m.group(3) or 1), 1), 31)
+    return y + (mo - 1) / 12 + (d - 1) / 365
 DATE_RE = re.compile(r"^\d{4}(-\d{1,2}(-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?)?)?$")
 QUARTER_RE = re.compile(r"^(\d{4})[-\s]?Q([1-4])$", re.I)
 QUARTER_MID = {"1": "02-15", "2": "05-15", "3": "08-15", "4": "11-15"}
@@ -46,13 +82,46 @@ def _load(value: Any, what: str) -> Any:
     text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
     if not text:
         return None
-    for candidate in (text, _close_brackets(text)):
-        for parse in (json.loads, ast.literal_eval):
+    for candidate in (text, _close_brackets(text), _escape_inner_quotes(text), _close_brackets(_escape_inner_quotes(text))):
+        for parse in (json.loads, ast.literal_eval, _json_prefix):
             try:
                 return parse(candidate)
             except Exception:
                 pass
     raise ValueError(f"'{what}' is not valid JSON: {text[:120]}")
+
+
+def _json_prefix(text: str) -> Any:
+    """The JSON list/object at the start of text, ignoring junk after it (e.g. a literal \\r\\r a model appended)."""
+    value, end = json.JSONDecoder().raw_decode(text)
+    rest = text[end:].strip()
+    if not isinstance(value, (list, dict)) or re.search(r"[\[\]{}\"]", rest):
+        raise ValueError("not a clean JSON prefix")
+    return value
+
+
+def _escape_inner_quotes(text: str) -> str:
+    """Escape quotes a model left unescaped inside a JSON string: "detail": "the "hunger years" began" -> valid JSON.
+    A quote closes a string only if the next non-space character is , : ] } or the end."""
+    out, in_str, esc, n = [], False, False, len(text)
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                j = i + 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                if j < n and text[j] not in ",:]}":
+                    out.append('\\"')
+                    continue
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        out.append(ch)
+    return "".join(out)
 
 
 def _close_brackets(text: str) -> str:
@@ -154,8 +223,9 @@ def _x_kind(series: list[dict]) -> str:
         return "date"
     if xs and all(_num(x) is not None and not isinstance(x, str) for x in xs):
         return "linear"
-    # Years or numbers sent as text ("1", "200", "1348", "-500"): a numeric axis, not one category per value
-    if xs and all(isinstance(x, (int, float, str)) and not isinstance(x, bool) and NUM_TEXT_RE.match(str(x).strip()) for x in xs):
+    # Years or dates a date axis cannot take ("1", "200", "-500", "200-01-01", "0000-01-01"): a numeric year axis,
+    # not one category per value (which crowds the labels and puts unmatched markers at the end)
+    if xs and all(_year_num(x) is not None for x in xs):
         return "numtext"
     return "category"
 
@@ -210,6 +280,7 @@ SHELL_CSS = """
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .vt{padding:12px 14px 10px}.vt h2{font-size:16px;font-weight:600;margin:2px 0 8px}
 .note{color:var(--muted);font-size:12px;margin:8px 0 0}
+.bkey{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text);margin:6px 0 0}.bkey:empty{display:none}.bkey i{color:var(--muted);font-style:normal}
 details{margin-top:8px}summary{cursor:pointer;color:var(--muted);font-size:12px;user-select:none}
 table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
 th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
@@ -430,10 +501,9 @@ def _chart_spec(series: Any, kind: str, y_label: str, x_label: str, y_scale: str
     if x_kind == "numtext":
         if kind in ("line", "area", "scatter"):  # convert the text numbers (and the bands/markers on them) to numbers
             x_kind = "linear"
+            conv = lambda v: (lambda f: v if f is None else (int(f) if f.is_integer() else round(f, 3)))(_year_num(v))
             for s in data:
-                s["x"] = [float(str(x).strip()) for x in s["x"]]
-                s["x"] = [int(x) if x.is_integer() else x for x in s["x"]]
-            conv = lambda v: (lambda f: v if f is None else (int(f) if f.is_integer() else f))(_num(v))
+                s["x"] = [conv(x) for x in s["x"]]
             for b in band_list:
                 for k in ("start", "end"):
                     if k in b:
@@ -452,6 +522,13 @@ def _chart_spec(series: Any, kind: str, y_label: str, x_label: str, y_scale: str
     log = y_scale == "log" or (y_scale == "auto" and kind in ("line", "area", "scatter") and min(ys) > 0 and max(ys) / min(ys) >= 30)
     if log and min(ys) <= 0:
         log = False
+    if kind == "bar" and x_kind == "category" and data:
+        cats = data[0]["x"]
+        if len(cats) > 10 or max((len(str(c)) for c in cats), default=0) > 12:
+            kind = "hbar"
+            base["kind"] = kind
+    if kind == "hbar" and data:
+        base["height"] = max(height, 70 + 32 * len(data[0]["x"]) * (1 if len(data) == 1 else min(len(data), 3) * 0.7))
     base.update({"series": data, "xKind": x_kind, "log": log, "bands": band_list, "markers": marker_list})
     if measure is not None:
         base["measure"] = (measure + ["relative"] * len(data[0]["x"]))[: len(data[0]["x"])]
@@ -586,14 +663,14 @@ def _timeline_parts(events: Any, height: int) -> tuple[str, Any, str]:
                 "series": [], "bands": [], "markers": [], "xKind": "date", "log": False, "yLabel": "", "xLabel": "",
                 "cols": ["Task", "Start", "End", "Group"], "rows": [[t["label"], t["start"], t["end"], t["group"]] for t in tasks]}
         return "gantt", spec, f"gantt chart, {len(tasks)} tasks, {len(ms)} milestones"
-    ev = sorted(ev, key=lambda e: str(e["date"]))
+    ev = sorted(ev, key=lambda e: (_year_num(e["date"]) is None, _year_num(e["date"]) or 0, str(e["date"])))
     groups = list(dict.fromkeys(e["group"] for e in ev if e["group"]))
     items = []
     for e in ev:
         color = ("var(--up)" if e["tone"] == "up" else "var(--down)" if e["tone"] == "down" else
                  f"var(--s{groups.index(e['group']) % 8})" if e["group"] else "var(--accent)")
         items.append(
-            f'<li><div class="td">{_esc(e["date"])}</div><div class="tdot" style="background:{color}"></div>'
+            f'<li><div class="td">{_esc(_nice_date(e["date"]))}</div><div class="tdot" style="background:{color}"></div>'
             f'<div class="tb2"><div class="tl">{_esc(e["label"])}</div>'
             + (f'<div class="tx">{_esc(e["detail"])}</div>' if e["detail"] else "")
             + (f'<div class="tg" style="color:{color}">{_esc(e["group"])}</div>' if e["group"] else "")
@@ -1164,7 +1241,7 @@ if(K==='donut'){
   var lim=Math.max(Math.abs(zmin),Math.abs(zmax));
   traces.push({type:'heatmap',x:H.x,y:H.y,z:H.z,xgap:2,ygap:2,hoverongaps:false,
     colorscale:div?[[0,down],[0.5,D?'#383838':'#efefef'],[1,acc]]:seq,zmin:div?-lim:zmin,zmax:div?lim:zmax,
-    texttemplate:H.x.length*H.y.length<=160?'%{z:,.4~g}':'',textfont:{size:11},
+    texttemplate:H.x.length*H.y.length<=400&&((gd.clientWidth||600)-110)/H.x.length>=36?'%{z:,.4~g}':'',textfont:{size:11},
     colorbar:{thickness:10,outlinewidth:0,tickfont:{color:mut,size:10},title:{text:S.zLabel||'',font:{color:mut,size:11}}},
     hovertemplate:'%{y} · %{x}: %{z:,}<extra></extra>'});
   L.xaxis=ax({type:'category',showgrid:false,side:'bottom',title:{text:S.xLabel}});L.yaxis=ax({type:'category',autorange:'reversed',showgrid:false,title:{text:S.yLabel}});
@@ -1213,17 +1290,38 @@ if(K==='donut'){
         S.valRange=[lo<0?lo-pd:0,hi>0?hi+pd:0]}}
     traces.push(t);
   });
+  L.uniformtext={mode:'hide',minsize:10};  /* value labels that would have to shrink are hidden, never crammed */
   L.showlegend=multi;L.hovermode=(K==='line'||K==='area')&&multi?'x unified':'closest';L.barmode=K==='stacked'?'stack':'group';
   if(multi&&S.bands.length){L.legend.y=-0.12;L.legend.yanchor='top';L.margin.t=24}
   if(horiz){L.xaxis=ax({title:{text:S.yLabel||S.xLabel},range:S.valRange,zerolinecolor:mut});L.yaxis=ax({autorange:'reversed',type:'category',gridcolor:'rgba(0,0,0,0)'})}
   else{
-    L.xaxis=ax({type:S.xKind==='date'?'date':S.xKind==='linear'?'linear':'category',title:{text:S.xLabel},showgrid:false});
+    L.xaxis=ax({type:S.xKind==='date'?'date':S.xKind==='linear'?'linear':'category',title:{text:S.xLabel},showgrid:false,
+      nticks:Math.max(4,Math.floor((window.innerWidth||600)/(S.xKind==='category'?64:80)))});
     L.yaxis=ax({title:{text:S.yLabel},type:S.log?'log':'linear',tickformat:S.log?',.0f':undefined,dtick:S.log?'D2':undefined,rangemode:S.log?undefined:(K==='bar'||K==='stacked'||K==='area'?'tozero':'normal'),range:K==='bar'?S.valRange:undefined,zerolinecolor:K==='bar'?mut:grid});
   }
 }
+/* Category axes never rotate or overlap their labels: measure them, shorten the longest (full text stays in the
+   hover) and show every k-th one so they always fit side by side, whatever the width or the number of labels. */
+var _mc=document.createElement('canvas').getContext('2d');
+var _tw=function(t){_mc.font='400 11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';return _mc.measureText(String(t)).width};
+var _cut=function(t,mx){t=String(t);if(_tw(t)<=mx)return t;while(t.length>1&&_tw(t+'…')>mx)t=t.slice(0,-1);return t.trim()+'…'};
+var _W=(gd.clientWidth||window.innerWidth||600);
+var _wrap=function(t,mx){t=String(t);if(_tw(t)<=mx)return t;var w=t.split(' '),a='';
+  while(w.length&&_tw((a?a+' ':'')+w[0])<=mx)a=(a?a+' ':'')+w.shift();if(!a)return _cut(t,mx);return a+'<br>'+_cut(w.join(' '),mx)};
+var fitCat=function(axis,labels,horizontal){if(!axis||!labels||!labels.length)return;labels=labels.filter(function(v,i,a){return a.indexOf(v)===i});
+  if(horizontal){var mx=Math.max(70,_W*0.38);axis.tickmode='array';axis.tickvals=labels;axis.ticktext=labels.map(function(l){return _wrap(l,mx)});return}
+  var avail=Math.max(120,_W-90),full=Math.max.apply(null,labels.map(_tw)),mx2=Math.min(avail*0.45,full>avail/labels.length-14?Math.max(full*0.55,40):full),
+    k=Math.max(1,Math.ceil(labels.length*(mx2+14)/avail));
+  var vals=labels.filter(function(_,i){return i%k===0});
+  axis.tickmode='array';axis.tickvals=vals;axis.ticktext=vals.map(function(l){return _wrap(l,mx2)});axis.tickangle=0;axis.nticks=undefined};
+if(K==='heatmap'&&S.heat){fitCat(L.xaxis,S.heat.x.map(String),false);fitCat(L.yaxis,S.heat.y.map(String),true)}
+else if(CART[K]&&L.xaxis){
+  var _cats=[].concat.apply([],S.series.map(function(s){return s.x.map(String)}));
+  if(horiz)fitCat(L.yaxis,_cats,true);else if(S.xKind==='category')fitCat(L.xaxis,_cats,false);
+}
 if(timeAxis&&!horiz&&L.yaxis){
-  L.shapes=(L.shapes||[]).concat(S.bands.map(function(b){return {type:'rect',xref:'x',yref:'paper',x0:b.start,x1:b.end,y0:0,y1:1,line:{width:0},layer:'below',
-    fillcolor:b.tone==='up'?rgba(up,D?.13:.10):b.tone==='down'?rgba(down,D?.13:.10):rgba(mut,.10)}}));
+  L.shapes=(L.shapes||[]).concat(S.bands.map(function(b,_bi){return {type:'rect',xref:'x',yref:'paper',x0:b.start,x1:b.end,y0:0,y1:1,line:{width:0},layer:'below',
+    fillcolor:b.tone==='up'?rgba(up,D?.13:.10):b.tone==='down'?rgba(down,D?.13:.10):rgba(mut,_bi%2?.045:.12)}}));
   if(withMarkers&&S.markers.length&&S.series.length===1){var vs=S.series[0].y.concat(S.markers.map(function(m){return m.y})).filter(function(v){return v!=null&&(!S.log||v>0)});
     if(K==='candle')vs=vs.concat(S.candle.h,S.candle.l);
     var f=S.log?function(v){return Math.log10(v)}:function(v){return v},lo=Math.min.apply(null,vs.map(f)),hi=Math.max.apply(null,vs.map(f)),sp=(hi-lo)||1;
@@ -1243,13 +1341,23 @@ function arrange(){
   if(busy){again=true;return Promise.resolve()}busy=true;
   var fl=gd._fullLayout,xa=fl.xaxis,X0=xa._offset,X1=xa._offset+xa._length;
   var px=function(x){return xa.l2p(xa.d2l(x))+X0};
-  var rows=[],band=[];
-  tops.forEach(function(b){if(!b.label)return;var a=Math.max(px(b.start),X0),z=Math.min(px(b.end),X1);if(z<a||a>X1||z<X0)return;
-    var w=tw(b.label,true)+10,c=Math.min(Math.max((a+z)/2,X0+w/2),X1-w/2),l=c-w/2,r=c+w/2,row=0;
+  var rows=[],band=[],keyed=false;
+  var place=function(useNum){rows=[];band=[];var n=0;
+  tops.forEach(function(b){if(!b.label)return;n++;var a=Math.max(px(b.start),X0),z=Math.min(px(b.end),X1);if(z<a||a>X1||z<X0)return;
+    var shown=useNum?String(n):b.label;
+    var w=tw(shown,true)+10,c=Math.min(Math.max((a+z)/2,X0+w/2),X1-w/2),l=c-w/2,r=c+w/2,row=0;
     while(rows[row]&&rows[row].some(function(iv){return l<iv[1]&&r>iv[0]}))row++;
     (rows[row]=rows[row]||[]).push([l,r]);
     band.push({xref:'paper',yref:'paper',x:(c-X0)/(X1-X0),y:1,xanchor:'center',yanchor:'bottom',yshift:2+row*15,showarrow:false,
-      text:'<b>'+esc(b.label)+'</b>',font:{size:11,color:b.tone==='up'?up:b.tone==='down'?down:mut}})});
+      text:'<b>'+esc(shown)+'</b>',font:{size:11,color:b.tone==='up'?up:b.tone==='down'?down:mut}})})};
+  place(false);
+  if(rows.length>2){place(true);keyed=rows.length<=2;if(!keyed){band=[];rows=[]}}
+  /* labels that do not fit in two rows: numbered tags on the chart and a readable key under it */
+  var key=document.getElementById((S.cid||'c')+'-key');
+  if(!key){key=document.createElement('div');key.id=(S.cid||'c')+'-key';key.className='bkey';gd.parentNode.insertBefore(key,gd.nextSibling)}
+  var fx=function(v){var n=+v;return S.xKind==='linear'&&isFinite(n)?String(Math.round(n)):String(v).slice(0,10)};
+  key.innerHTML=(rows.length>2||keyed||(!band.length&&tops.some(function(b){return b.label})))?tops.filter(function(b){return b.label}).map(function(b,i){
+    var col=b.tone==='up'?up:b.tone==='down'?down:mut;return '<span><b style="color:'+col+'">'+(i+1)+'</b> '+esc(b.label)+' <i>'+esc(fx(b.start))+'–'+esc(fx(b.end))+'</i></span>'}).join(''):'';
   var mt=L.showlegend&&L.legend.yanchor==='bottom'&&!tops.length?36:Math.max(10,rows.length*15+8);
   return Plotly.relayout(gd,{'margin.t':mt,annotations:band}).then(function(){
     if(!(withMarkers&&S.markers.length))return;
@@ -1259,14 +1367,19 @@ function arrange(){
       if(prev)for(var k=1;k<8;k++)pts.push([prev[0]+(q[0]-prev[0])*k/8,prev[1]+(q[1]-prev[1])*k/8]);pts.push(q);prev=q})});
     if(K==='candle')S.candle.x.forEach(function(x,i){var X=px(x);pts.push([X,py(S.candle.h[i])],[X,py(S.candle.l[i])])});
     var dots=S.markers.map(function(m){return [px(m.x),py(m.y)]});
-    var boxes=[],out=[];
+    var boxes=[],out=[],mkey=[];
     var segs=[],cross=function(a,b,bx){var n=12;for(var k=1;k<n;k++){var x=a[0]+(b[0]-a[0])*k/n,y=a[1]+(b[1]-a[1])*k/n;if(x>bx[0]&&x<bx[2]&&y>bx[1]&&y<bx[3])return true}return false};
-    S.markers.forEach(function(m,i){var X=dots[i][0],Y=dots[i][1];if(!(X>=X0-1&&X<=X1+1))return;
-      var lab=String(m.label),lines=[lab];
+    /* markers on (almost) the same spot share one label instead of fighting for space with crossing leaders */
+    var ms=[];S.markers.map(function(m,i){return {m:m,X:dots[i][0],Y:dots[i][1],labels:[String(m.label)]}}).sort(function(a,b){return a.X-b.X})
+      .forEach(function(c){var p=ms[ms.length-1];if(p&&Math.abs(c.X-p.X)<18&&Math.abs(c.Y-p.Y)<26)p.labels.push(c.labels[0]);else ms.push(c)});
+    dots=ms.map(function(c){return [c.X,c.Y]});
+    ms.forEach(function(c,i){var m=c.m,X=c.X,Y=c.Y;if(!(X>=X0-1&&X<=X1+1))return;
+      var lab=c.labels.length<=2?c.labels.join(' · '):c.labels[0]+' · '+c.labels[1]+' (+'+(c.labels.length-2)+')',lines=[lab];
       if(tw(lab)+10>Math.max(120,(X1-X0)*0.3)){var cut=lab.lastIndexOf(' (');if(cut<4){var h=Math.floor(lab.length/2);cut=lab.lastIndexOf(' ',h);if(cut<4)cut=lab.indexOf(' ',h)}
         if(cut>3)lines=[lab.slice(0,cut).trim(),lab.slice(cut).trim()]}
-      var w=Math.max.apply(null,lines.map(function(t){return tw(t)}))+10,H=lines.length*15+4,best=null;
-      [-22,22,-40,40,-60,60,-82,82].forEach(function(dy){[0,-0.5,0.5,-1,1,-1.6,1.6].forEach(function(f){
+      var best=null,w,H,tagged=false;
+      var tryPlace=function(){w=Math.max.apply(null,lines.map(function(t){return tw(t)}))+10;H=lines.length*15+4;best=null;
+      [-22,22,-40,40,-60,60,-82,82,-110,110,-140,140,-175,175].forEach(function(dy){[0,-0.5,0.5,-1,1,-1.6,1.6,-2.4,2.4].forEach(function(f){
         var cx=Math.min(Math.max(X+f*(w/2+8),X0+w/2+2),X1-w/2-2),t=dy<0?Y+dy-H:Y+dy,b=t+H,l=cx-w/2,r=cx+w/2,pen=Math.abs(dy)+Math.abs(cx-X)*0.6;
         if(t<Y0+2||b>Y1-2)pen+=5000;
         boxes.forEach(function(o){var ox=Math.min(r,o[2])-Math.max(l,o[0]),oy=Math.min(b,o[3])-Math.max(t,o[1]);if(ox>-4&&oy>-3)pen+=3000+ox*oy});
@@ -1274,11 +1387,17 @@ function arrange(){
         pts.forEach(function(q){if(q[0]>l-2&&q[0]<r+2&&q[1]>t-2&&q[1]<b+2)pen+=60});
         var tail=[cx,dy<0?b:t];boxes.forEach(function(o){if(cross([X,Y],tail,o))pen+=2500});
         segs.forEach(function(sg){if(cross(sg[0],sg[1],[l,t,r,b]))pen+=2500});
-        if(!best||pen<best.pen)best={pen:pen,dy:dy,cx:cx,box:[l,t,r,b]}})});
+        if(!best||pen<best.pen)best={pen:pen,dy:dy,cx:cx,box:[l,t,r,b]}})})};
+      tryPlace();
+      /* no free spot for the full label: a number tag on the chart, the full label in the key under it */
+      if(best.pen>=1500){mkey.push(lab);lines=[String(mkey.length)];tagged=true;tryPlace()}
       boxes.push(best.box);segs.push([[X,Y],[best.cx,best.dy<0?best.box[3]:best.box[1]]]);
       out.push({x:m.x,y:ya.type==='log'?Math.log10(m.y):m.y,xref:'x',yref:'y',text:lines.map(esc).join('<br>'),showarrow:true,arrowhead:0,arrowwidth:1,arrowcolor:mut,
         ax:best.cx-X,ay:best.dy,xanchor:'center',yanchor:best.dy<0?'bottom':'top',font:{size:11,color:txt},
         bgcolor:D?'rgba(23,23,23,.88)':'rgba(255,255,255,.9)',borderpad:2})});
+    var mk=document.getElementById((S.cid||'c')+'-mkey');
+    if(!mk){mk=document.createElement('div');mk.id=(S.cid||'c')+'-mkey';mk.className='bkey';gd.parentNode.insertBefore(mk,(document.getElementById((S.cid||'c')+'-key')||gd).nextSibling)}
+    mk.innerHTML=mkey.map(function(t,i){return '<span><b>'+(i+1)+'</b> '+esc(t)+'</span>'}).join('');
     return Plotly.relayout(gd,{annotations:band.concat(out)});
   }).then(function(){busy=false;VT_POST();if(again){again=false;return arrange()}},function(){busy=false});
 }
