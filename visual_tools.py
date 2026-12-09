@@ -5,7 +5,7 @@ author_url: https://github.com/kroryan/visualmode-openwebui
 funding_url: https://github.com/kroryan/visualmode-openwebui
 icon_url: https://raw.githubusercontent.com/kroryan/visualmode-openwebui/main/docs/icon.png
 description: Interactive visuals rendered right inside the chat, each one enlargeable, full-screen and downloadable (PNG/SVG/CSV) -- Plotly charts (line, area, bar, stacked, scatter, donut, funnel, waterfall, radar, treemap, sunburst, with phase bands and collision-free annotated pivots), heatmaps, Sankey flows, candlesticks with volume, timelines and Gantt charts, multi-panel dashboards, Mermaid diagrams, sortable comparison tables, KPI cards with gauges and free SVG/HTML canvases, plus a Markdown fallback for API clients. The model only supplies the data; the tool guarantees a clean, readable, colour-blind-safe render in light or dark mode.
-version: 2.0.0
+version: 2.0.1
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -27,6 +27,7 @@ PALETTE = {
 }
 MAX_SERIES = 8
 
+NUM_TEXT_RE = re.compile(r"^-?\d+(\.\d+)?$")
 DATE_RE = re.compile(r"^\d{4}(-\d{1,2}(-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?)?)?$")
 QUARTER_RE = re.compile(r"^(\d{4})[-\s]?Q([1-4])$", re.I)
 QUARTER_MID = {"1": "02-15", "2": "05-15", "3": "08-15", "4": "11-15"}
@@ -153,6 +154,9 @@ def _x_kind(series: list[dict]) -> str:
         return "date"
     if xs and all(_num(x) is not None and not isinstance(x, str) for x in xs):
         return "linear"
+    # Years or numbers sent as text ("1", "200", "1348", "-500"): a numeric axis, not one category per value
+    if xs and all(isinstance(x, (int, float, str)) and not isinstance(x, bool) and NUM_TEXT_RE.match(str(x).strip()) for x in xs):
+        return "numtext"
     return "category"
 
 
@@ -423,6 +427,21 @@ def _chart_spec(series: Any, kind: str, y_label: str, x_label: str, y_scale: str
                 data[0]["x"].append(m["x"])
                 data[0]["y"].append(m["y"])
     x_kind = _x_kind(data) if kind not in ("donut", "funnel", "waterfall", "radar") else "category"
+    if x_kind == "numtext":
+        if kind in ("line", "area", "scatter"):  # convert the text numbers (and the bands/markers on them) to numbers
+            x_kind = "linear"
+            for s in data:
+                s["x"] = [float(str(x).strip()) for x in s["x"]]
+                s["x"] = [int(x) if x.is_integer() else x for x in s["x"]]
+            conv = lambda v: (lambda f: v if f is None else (int(f) if f.is_integer() else f))(_num(v))
+            for b in band_list:
+                for k in ("start", "end"):
+                    if k in b:
+                        b[k] = conv(b[k])
+            for m in marker_list:
+                m["x"] = conv(m["x"])
+        else:
+            x_kind = "category"
     if x_kind in ("date", "linear") and kind in ("line", "area", "scatter"):
         for s in data:
             pairs = sorted(zip(s["x"], s["y"]), key=lambda p: str(p[0]) if x_kind == "date" else float(p[0]))
