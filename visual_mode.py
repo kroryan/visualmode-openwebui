@@ -2,8 +2,8 @@
 title: Visual Mode
 author: kroryan
 author_url: https://github.com/kroryan/visualmode-openwebui
-description: Chat toggle. When on, the model answers with readable visuals in the user's own language. If the Visual Tools tool is installed it is switched on automatically, so the model only passes data and the charts, diagrams, tables and cards always render cleanly; otherwise it falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
-version: 1.5.0
+description: Makes the model answer with readable visuals in the user's own language. With the Visual Tools tool installed there is ONE switch: tick "Visual Tools" in the chat's + menu and Visual Mode turns on with it (the model only passes data and the charts, diagrams, tables and cards always render cleanly). Without Visual Tools it shows its own "Visual Mode" switch and falls back to tested Plotly / Mermaid / SVG code blocks. When off, it adds nothing.
+version: 1.6.0
 license: MIT
 """
 
@@ -92,17 +92,42 @@ async def _tool_available(tool_id: str) -> bool:
         return False
 
 
+def _tool_installed_sync(tool_id: str) -> bool:
+    """Whether the Visual Tools tool exists and is enabled (read once when the filter loads)."""
+    if not tool_id:
+        return False
+    try:
+        import sqlite3
+        from open_webui.env import DATA_DIR
+
+        con = sqlite3.connect(f"file:{DATA_DIR}/webui.db?mode=ro", uri=True, timeout=2)
+        try:
+            row = con.execute("select is_active from tool where id=?", (tool_id,)).fetchone()
+        finally:
+            con.close()
+        return bool(row) and row[0] != 0
+    except Exception:
+        return False  # unknown database (e.g. Postgres): keep the separate switch, as in previous versions
+
+
 class Filter:
     class Valves(BaseModel):
         priority: int = Field(default=0, description="Order relative to other filters")
         auto_enable_tools: bool = Field(default=True, description="Switch on the Visual Tools tool automatically while Visual Mode is on")
         tool_id: str = Field(default="visual_tools", description="ID of the Visual Tools tool in Workspace -> Tools")
         extra_instructions: str = Field(default="", description="Extra rules appended to the visual-mode instructions")
+        separate_switch: bool = Field(default=False, description="Also show a separate 'Visual Mode' switch in the + menu (always shown if the Visual Tools tool is not installed). Off = single switch: ticking Visual Tools turns Visual Mode on. Reload the page after changing it.")
 
     def __init__(self):
         self.valves = self.Valves()
-        self.toggle = True  # shows a switch in the chat; the filter only runs while the user has it on
         self.icon = ICON
+        self._has_tool = _tool_installed_sync(self.valves.tool_id)
+
+    @property
+    def toggle(self) -> bool:
+        # Open WebUI reads this attribute: True = its own switch in the chat (runs only when the user turns it on);
+        # False = runs on every request and decides itself, here by whether Visual Tools is ticked.
+        return bool(self.valves.separate_switch) or not self._has_tool
 
     async def inlet(self, body: dict, __user__: dict = None, __metadata__: dict = None) -> dict:
         messages = body.get("messages") or []
@@ -113,6 +138,8 @@ class Filter:
             selected = list(body.get("tool_ids") or meta.get("tool_ids") or [])
             if tool_id in selected:
                 use_tools = True
+            elif not self.toggle:
+                return body  # single-switch mode and Visual Tools not ticked: Visual Mode is off
             elif self.valves.auto_enable_tools and await _tool_available(tool_id):
                 # After the inlet filters, Open WebUI rebuilds metadata["tool_ids"] from body["tool_ids"]
                 # and resolves the chat's tools from it, so the id has to go into the body.
